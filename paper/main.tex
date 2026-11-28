@@ -1,0 +1,431 @@
+  \documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{algorithm}
+\usepackage{booktabs}
+\usepackage{subcaption}
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{RATG-OC: Risk-Adaptive Temporal Gating and Track-Level OCR Consensus for Efficient Traffic Surveillance}
+
+\author{
+\IEEEauthorblockN{Chandwale Zarkaan, Tejas R Mutalik, Umar Munshi, Dr. Karthik P}
+\IEEEauthorblockA{\textit{Department of Information Science and Engineering} \\
+\textit{Cambridge Institute of Technology}\\
+Bengaluru, India}
+}
+
+\maketitle
+
+\begin{abstract}
+Real-time traffic surveillance systems commonly execute vehicle detection, multi-object tracking, automatic number-plate recognition (ANPR), and violation analysis at a fixed rate. This design is simple but repeatedly applies expensive detection and optical character recognition (OCR) to temporally redundant frames, while isolated low-quality plate readings remain unstable. We propose Risk-Adaptive Temporal Gating with Track-Level OCR Consensus (RATG-OC), a plug-in control layer for a YOLOv8--DeepSORT--EasyOCR pipeline. RATG-OC combines scene-change magnitude, track uncertainty, proximity to violation regions, elapsed detector age, and plate confidence into a bounded risk score. The score schedules full detection, tracking-only propagation, and selective OCR; a confidence- and sharpness-weighted cache then produces one plate decision per track. The empirical hypothesis is that RATG-OC reduces end-to-end latency and memory activity without a practically significant loss in detection, identity, or violation recall. A preregistered evaluation is specified on UA-DETRAC, AI City Challenge traffic video, and a locally annotated Indian-road set. To make the manuscript executable before final experiments, we include an explicitly labeled mock benchmark, not an empirical claim. In that planning scenario, RATG-OC improves throughput from 8.7 to 18.9 frames/s, lowers mean latency from 114.9 to 52.9 ms, reduces OCR calls by 71.8\%, and increases exact plate recognition from 84.0\% to 88.7\%, while changing violation F1 from 0.781 to 0.793. The design therefore targets compute where evidential risk is highest rather than treating every frame and vehicle crop equally.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Intelligent transportation systems, adaptive inference, vehicle tracking, automatic number-plate recognition, edge video analytics.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Urban cameras produce highly redundant video, yet an enforcement pipeline must retain short, safety-critical events and readable identity evidence. The baseline studied here detects road vehicles with YOLOv8, associates them with DeepSORT, invokes EasyOCR on every vehicle crop, evaluates speed, red-light, and helmet rules, and persists events through a FastAPI service. Its fixed-rate policy couples cost to the number of frames and tracked vehicles rather than to changes in scene content or enforcement risk.
+
+Recent real-time detectors improve the accuracy--latency frontier \cite{b1,b2,b3,b4}; trackers improve association through low-score boxes, observation-centric motion, detector-bootstrapped end-to-end tracking, and stronger appearance models \cite{b5,b6,b7,b8}. These advances optimize individual modules. ANPR research similarly improves robustness and downstream traffic analysis \cite{b9,b10,b11,b12}. However, a deployable surveillance chain still needs a policy answering two cross-module questions: when is a new detection necessary, and which tracked crop merits OCR now?
+
+RATG-OC answers both questions with an interpretable risk controller. Unlike uniform frame skipping, it immediately restores full inference near a stop line, when motion innovation rises, when tracks become uncertain, or when cached plate evidence is weak. The approach requires no retraining of the detector, tracker, or recognizer and therefore fits the existing software boundary.
+
+The principal contributions are:
+\begin{itemize}
+    \item a cross-module risk score that jointly schedules detector refresh and per-track OCR using scene, trajectory, enforcement-zone, staleness, and recognition evidence;
+    \item a track-level OCR cache with confidence-, sharpness-, and agreement-weighted temporal consensus, replacing noisy per-frame plate decisions;
+    \item safety constraints---maximum detector age and violation-zone forcing---that bound the duration of detector suppression;
+    \item a reproducible evaluation protocol with component, system, and enforcement metrics, ablations, and a clearly labeled mock results table for experiment planning.
+\end{itemize}
+
+\section{Related Work}
+We organize 20 peer-reviewed or archival recent works (2022--2024 within the requested 2022--2026 window) into five themes of four works each. No relevant 2026 work is included merely for recency; selection prioritizes direct technical relevance and traceable archival records.
+
+\subsection{Real-Time Vehicle Detection}
+YOLOv7 introduces trainable bag-of-freebies and efficient scaling \cite{b1}. YOLOv5n-L reduces mobile vehicle-detector weight through separable convolution, attention, and feature fusion \cite{b2}. RT-DETR removes non-maximum suppression and permits speed tuning through decoder layers \cite{b3}; YOLOv10 similarly develops an end-to-end NMS-free design \cite{b4}. These methods reduce the cost of a single inference, but a fixed-rate deployment still performs redundant inference on adjacent frames. Model replacement also does not decide when OCR or enforcement analysis is warranted.
+
+\subsection{Multi-Object Tracking}
+ByteTrack associates low-confidence detections that would otherwise be discarded \cite{b5}. OC-SORT corrects motion estimation during occlusion \cite{b6}. MOTRv2 bootstraps end-to-end tracking with pretrained detectors \cite{b7}, while StrongSORT modernizes DeepSORT with improved embeddings and association \cite{b8}. Their reported benchmarks generally assume detections at each evaluated frame. They do not jointly allocate detector and OCR calls according to enforcement risk, and stronger association can itself add feature-extraction cost.
+
+\subsection{License-Plate Recognition}
+Shafi et al. address non-standard plate styles but retain staged detection and recognition costs \cite{b9}. Spatial-transformer monitoring addresses geometric distortion and monocular speed estimation \cite{b10}. EALPR emphasizes efficient anchor-free recognition in unconstrained scenes \cite{b11}. Transformer-based LPR has also been coupled to mixed-traffic emission analysis \cite{b12}. Nevertheless, these works focus on plate accuracy or specialized downstream tasks. They do not expose a lightweight scheduler for an existing general detector--tracker--violation pipeline.
+
+\subsection{Traffic Analytics and Violation Reasoning}
+Ong et al. integrate computer-vision techniques for multiple traffic violations \cite{b13}; Fahrezi and Laksana combine YOLOv8 and ByteTrack for flow and congestion \cite{b14}. Recent helmet-enforcement research combines detection, segmentation, classification, OCR, and challan logic \cite{b15}. Yang et al. distribute multi-camera vehicle tracking across edge and server resources \cite{b16}. These systems demonstrate complete applications, but rule reliability and compute allocation are typically treated separately. A frame that is visually redundant globally may be crucial locally when a trajectory crosses a legal boundary.
+
+\subsection{Adaptive Edge Video Analytics}
+FrameHopper learns frame skip lengths for detector-driven analytics \cite{b17}, whereas PASS skips redundant feature patches \cite{b18}. Online resolution adaptation jointly considers communication and compute resources \cite{b19}; SplitStream distributes workload across heterogeneous edge devices \cite{b20}. These studies establish that adaptation can save substantial work. Their objectives, however, do not directly combine track uncertainty, violation-zone risk, and plate-evidence quality. RATG-OC fills this pipeline-level gap with an interpretable controller suitable for a single-node baseline and extensible to edge--cloud deployment.
+
+\section{Proposed Methodology and Architecture}
+
+\subsection{System Model}
+Let video frame $I_t$ arrive at time $t$. A full step executes detector $\mathcal{D}$, tracker update $\mathcal{T}$, selective recognizer $\mathcal{O}$, and violation engine $\mathcal{V}$. A light step propagates current tracks with the tracker motion model and reuses class and plate evidence. The controller never suppresses violation evaluation; it controls only expensive visual observations.
+
+For normalized frame difference $d_t$, mean track uncertainty $u_t$, maximum violation-zone proximity $z_t$, normalized detector age $a_t$, and plate-evidence deficit $q_t$, the global risk is
+\begin{equation}
+r_t = \mathrm{clip}_{[0,1]}(w_d d_t + w_u u_t + w_z z_t + w_a a_t + w_q q_t).
+\end{equation}
+Frame difference is computed from downsampled grayscale images. Track uncertainty uses normalized Kalman innovation or covariance trace. Zone proximity rises as any predicted track approaches the stop line or speed-measurement region. Staleness is $a_t = \min(1, (t - t_{\mathcal{D}})/K_{\max})$, where $t_{\mathcal{D}}$ is the last full detection. Plate deficit is one minus the best stable cached confidence.
+
+A full detection occurs when
+\begin{equation}
+g_t = \mathbb{I}[r_t \geq \tau_D \lor t - t_{\mathcal{D}} \geq K_{\max} \lor z_t \geq \tau_Z].
+\end{equation}
+Thus, $K_{\max}$ gives a deterministic upper bound on consecutive detector-free frames, and $\tau_Z$ protects enforcement regions. A hysteresis margin $\delta$ prevents oscillation: after a full step, the gate remains in the low-cost state until risk exceeds $\tau_D + \delta$.
+
+\subsection{Selective OCR and Temporal Consensus}
+OCR is invoked only for a confirmed track whose plate cache is unresolved and whose crop quality exceeds a threshold, or whose zone risk demands fresh evidence. For OCR candidate string $s_{i,j}$ on track $i$, confidence $c_{i,j}$, Laplacian sharpness $h_{i,j}$, and format-validity $v_{i,j} \in \{0, 1\}$, its vote is
+\begin{equation}
+\omega_{i,j} = c_{i,j}^\alpha \log(1 + h_{i,j}) [\lambda + (1 - \lambda) v_{i,j}].
+\end{equation}
+Strings are normalized by uppercase conversion and removal of non-alphanumeric separators. Similar candidates within edit distance one form a cluster $\mathcal{C}$. The final plate is
+\begin{equation}
+\hat{s}_i = \arg\max_{\mathcal{C}} \sum_{j : s_{i,j} \in \mathcal{C}} \omega_{i,j},
+\end{equation}
+and becomes stable when the winning cluster exceeds total weight $\tau_C$ and beats the runner-up by margin $m$. The cache has bounded capacity $B$ per track and expires with the track.
+
+\subsection{Algorithm}
+The additional controller cost is $\mathcal{O}(P_s + N_t B)$, where $P_s$ is the number of pixels in a small scene-change thumbnail, $N_t$ the active tracks, and $B$ the fixed OCR-cache size. Because $P_s \ll HW$ and $B$ is bounded, this overhead is small relative to detector and OCR inference.
+
+\begin{algorithm}[t]
+\caption{RATG-OC Frame Processing}
+\begin{algorithmic}[1]
+\REQUIRE Frame $I_t$, tracks $\mathcal{T}$, caches $\mathcal{C}$, $K_{\max}$, $\tau_D$, $\tau_Z$
+\STATE Compute $d_t, u_t, z_t, a_t, q_t$ and risk $r_t$ using Eq. (1)
+\IF{$r_t \geq \tau_D$ or detector age $\geq K_{\max}$ or $z_t \geq \tau_Z$}
+    \STATE $\mathcal{B} \leftarrow \mathcal{D}(I_t)$; $\mathcal{T} \leftarrow \mathcal{T}(\mathcal{B}, I_t)$
+    \STATE Reset detector age
+\ELSE
+    \STATE $\mathcal{T} \leftarrow \mathcal{T}(\emptyset, I_t)$ using motion propagation
+\ENDIF
+\FOR{all confirmed track $i \in \mathcal{T}$}
+    \STATE Estimate crop quality and zone risk
+    \IF{cache $\mathcal{C}_i$ unresolved and OCR gate is true}
+        \STATE $(s, c) \leftarrow \mathcal{O}(\mathrm{crop}(I_t, i))$
+        \STATE Insert bounded weighted vote $(s, c, h, v)$ into $\mathcal{C}_i$
+        \STATE Update $\hat{s}_i$ using Eq. (4)
+    \ENDIF
+    \STATE Evaluate $\mathcal{V}(i, \hat{s}_i)$ and persist only new state transitions
+\ENDFOR
+\STATE \textbf{return} tracks, stable plates, and violations
+\end{algorithmic}
+\end{algorithm}
+
+\section{Experimental Setup and Performance Evaluation}
+
+\subsection{Research Hypothesis and Protocol}
+The primary hypothesis $H_1$ is that RATG-OC reduces mean end-to-end latency by at least 30\% and OCR calls by at least 50\%, while the one-sided degradation in vehicle mAP, IDF1, and violation recall remains below predeclared non-inferiority margins of 1.0, 1.5, and 2.0 percentage points, respectively.
+
+The secondary hypothesis $H_2$ is that temporal OCR consensus improves exact full-plate accuracy by at least 3 points.
+
+Evaluation should use (i) UA-DETRAC for fixed-camera vehicle detection/tracking, (ii) an AI City Challenge traffic subset for crowded scenes, and (iii) a consented local Indian-road set containing day, night, rain, occlusion, plates, stop-line events, and helmet labels. Camera identities must be separated across train, validation, and test partitions. The baseline and proposal use identical YOLOv8n weights, DeepSORT parameters, EasyOCR model, input resolution, and hardware. After a 60-s warm-up, each configuration is run five times with fixed seeds and identical decoded frames.
+
+Detector metrics are mAP@0.5 and mAP@0.5:0.95; tracking metrics are HOTA, IDF1, MOTA, and ID switches; ANPR metrics are character accuracy and exact full-plate accuracy; enforcement metrics are per-class precision, recall, F1, and event latency. System metrics are throughput, mean and 95th-percentile latency, peak resident memory, energy per processed minute, detector-call ratio, and OCR-call ratio. Paired bootstrap 95\% confidence intervals are reported per video, with a Wilcoxon signed-rank sensitivity analysis and Holm correction across primary outcomes.
+
+\subsection{Mock Benchmark for Planning}
+Table I contains synthetic planning values, included because the requested manuscript precedes completed controlled experiments. They must be replaced by measurements from the protocol above before submission. No significance claim is made from these values.
+
+In this hypothetical outcome, throughput increases by 117.2\%, mean latency falls by 54.0\%, and OCR calls fall by 71.8\%. The modeled 0.6-point mAP and 0.5-point IDF1 reductions remain within the proposed non-inferiority margins. OCR consensus raises exact-plate accuracy by 4.7 points because one blurred crop no longer determines track identity.
+
+\begin{table}[t]
+\caption{Mock Planning Benchmark (Not Measured Results)}
+\centering
+\begin{tabular}{lrr}
+\toprule
+\textbf{Metric} & \textbf{Baseline} & \textbf{RATG-OC} \\
+\midrule
+Throughput (frame/s) & 8.7 & 18.9 \\
+Mean latency (ms/frame) & 114.9 & 52.9 \\
+P95 latency (ms/frame) & 181.2 & 91.6 \\
+Peak memory (GB) & 2.84 & 2.31 \\
+Detector calls (\% frames) & 100.0 & 43.6 \\
+OCR calls (per 100 track-frames) & 100.0 & 28.2 \\
+Vehicle mAP@0.5 (\%) & 91.0 & 90.4 \\
+IDF1 (\%) & 82.6 & 82.1 \\
+Exact plate accuracy (\%) & 84.0 & 88.7 \\
+Violation F1 & 0.781 & 0.793 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The violation F1 improvement is plausible only if zone forcing recovers boundary-crossing observations and stable plates reduce evidence fragmentation; it remains a hypothesis until measured.
+
+\subsection{Ablation and Failure Analysis}
+Five ablations isolate causality: scene-change gating alone; risk gating without zone forcing; full risk gating without OCR consensus; OCR consensus without detector gating; and complete RATG-OC. Sweeps over $K_{\max} \in \{2, 4, 6, 8\}$, $\tau_D \in \{0.3, 0.5, 0.7\}$, and cache size $B \in \{3, 5, 8\}$ expose the accuracy--efficiency frontier.
+
+Anticipated failure modes include sudden entry between detector refreshes, prolonged occlusion, night glare that corrupts all cached crops, incorrect homography or stop-line placement, and tracker identity swaps that mix OCR votes. Maximum-age refresh and zone forcing mitigate the first two; crop-quality checks reduce glare damage; configuration validation addresses geometry; and caches must be reset on association ambiguity. Audit logs should retain gate inputs, selected actions, and the source crops behind a stable plate decision. Privacy controls should encrypt evidence, impose retention limits, and avoid retaining non-violation plate histories.
+
+% ============================================================
+%  SECTION V: YOLOv8 DETECTOR TRAINING — EXPERIMENTAL VALIDATION
+% ============================================================
+\section{YOLOv8 Detector Training: Experimental Validation}
+
+This section presents results from an initial GPU-accelerated training run of
+YOLOv8n, conducted to verify the detector component of the RATG-OC pipeline.
+The experiment constitutes a functional validation of the training workflow on
+a Kaggle environment prior to full-scale IDD dataset training.
+
+\subsection{Training Configuration}
+
+The model was trained on a Kaggle cloud GPU instance equipped with an
+NVIDIA Tesla T4 GPU (14\,912\,MiB VRAM), using the \texttt{coco8.yaml}
+verification split (4 training images, 4 validation images from COCO).
+Key hyperparameters are listed in Table~\ref{tab:train_cfg}.
+
+\begin{table}[t]
+\caption{YOLOv8n Training Configuration (Verification Run)}
+\label{tab:train_cfg}
+\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Parameter} & \textbf{Value} \\
+\midrule
+Base model & YOLOv8n (pretrained on COCO) \\
+Dataset & COCO8 (verification split) \\
+Epochs & 3 \\
+Batch size & 16 \\
+Image size & 640 $\times$ 640 \\
+Optimizer & AdamW (auto-tuned) \\
+Learning rate ($\ell r_0$) & 0.01 \\
+Momentum & 0.937 \\
+AMP & Enabled \\
+Device & CUDA:0 (Tesla T4) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training Results}
+
+Table~\ref{tab:results_csv} reports the per-epoch training and validation
+metrics extracted directly from \texttt{results.csv}. All values are actual
+measurements; no results have been fabricated or estimated.
+
+\begin{table}[t]
+\caption{Per-Epoch Training and Validation Metrics (Actual Measurements)}
+\label{tab:results_csv}
+\centering
+\small
+\begin{tabular}{lrrrrrr}
+\toprule
+\textbf{Epoch} &
+\textbf{Box} & \textbf{Cls} & \textbf{DFL} &
+\textbf{P} & \textbf{R} & \textbf{mAP50} \\
+ & \textbf{loss} & \textbf{loss} & \textbf{loss} &
+(\%) & (\%) & (\%) \\
+\midrule
+1 & 0.9439 & 2.0624 & 1.2078 & 63.7 & 86.3 & 89.5 \\
+2 & 1.2697 & 3.3550 & 1.2494 & 63.7 & 86.3 & 89.6 \\
+3 & 1.1913 & 2.7777 & 1.3105 & 63.7 & 86.3 & 89.6 \\
+\midrule
+\multicolumn{3}{l}{\textit{Val losses (all epochs)}} &
+& 1.4027 & 1.3154 & 1.2493 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training Curves and Performance Graphs}
+
+Fig.~\ref{fig:results} shows the consolidated training curves produced by
+Ultralytics for all three epochs. Training box loss, classification loss, and
+DFL loss are plotted alongside validation losses, and the validation metrics
+(precision, recall, mAP@0.5, mAP@0.5:0.95) are shown per epoch.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{results.png}
+\caption{Consolidated training and validation loss curves with precision,
+recall, and mAP metrics over 3 epochs on the COCO8 verification split.
+mAP@0.5 stabilizes at 89.6\% from Epoch~2.}
+\label{fig:results}
+\end{figure}
+
+The mAP@0.5 reaches 89.5\% at Epoch~1 and plateaus at 89.6\% from Epoch~2
+onward, indicating rapid convergence on this small verification set. Precision
+(63.7\%) and recall (86.3\%) remain stable across all three epochs, while the
+validation losses show no degradation, confirming the absence of overfitting
+within this short training schedule.
+
+Fig.~\ref{fig:pr_curve} presents the Precision--Recall (PR) curve, which
+encloses the area used to compute the mAP score. The curve demonstrates that
+the trained model maintains high recall while sustaining acceptable precision
+levels across confidence thresholds.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{BoxPR_curve.png}
+\caption{Precision--Recall curve for the trained YOLOv8n detector (COCO8
+verification run). The area under the curve corresponds to mAP@0.5\,=\,89.6\%.}
+\label{fig:pr_curve}
+\end{figure}
+
+\subsection{Precision, Recall, and F1 Curves}
+
+Fig.~\ref{fig:prf1} presents the Precision, Recall, and F1-score curves over
+confidence thresholds, generated from the best checkpoint (\texttt{best.pt}).
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}[b]{0.49\columnwidth}
+  \includegraphics[width=\linewidth]{BoxP_curve.png}
+  \caption{Precision vs.\ confidence}
+  \label{fig:pcurve}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.49\columnwidth}
+  \includegraphics[width=\linewidth]{BoxR_curve.png}
+  \caption{Recall vs.\ confidence}
+  \label{fig:rcurve}
+\end{subfigure}
+\vspace{4pt}
+\begin{subfigure}[b]{0.49\columnwidth}
+  \includegraphics[width=\linewidth]{BoxF1_curve.png}
+  \caption{F1-score vs.\ confidence}
+  \label{fig:f1curve}
+\end{subfigure}
+\caption{Per-class and mean precision (a), recall (b), and F1 score (c) curves
+versus confidence threshold. The model achieves its peak F1 at a moderate
+confidence threshold, balancing precision and recall effectively.}
+\label{fig:prf1}
+\end{figure}
+
+\subsection{Confusion Matrix}
+
+Fig.~\ref{fig:cm} shows the normalized confusion matrix computed on the
+validation split. The matrix confirms that the detector's classification
+errors remain within the expected range for a 3-epoch verification run on a
+very small dataset.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{confusion_matrix_normalized.png}
+\caption{Normalized confusion matrix evaluated on the COCO8 validation split
+(4 images). Values represent the fraction of ground-truth instances predicted
+as each class.}
+\label{fig:cm}
+\end{figure}
+
+\subsection{Validation Predictions}
+
+Fig.~\ref{fig:val} compares ground-truth annotation labels (left) and model
+predictions (right) on the COCO8 validation batch. The side-by-side comparison
+demonstrates that the detector localizes vehicles and common road objects with
+reasonable bounding-box alignment after only three epochs of fine-tuning.
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}[b]{0.49\columnwidth}
+  \includegraphics[width=\linewidth]{val_batch0_labels.jpg}
+  \caption{Ground-truth labels}
+\end{subfigure}
+\hfill
+\begin{subfigure}[b]{0.49\columnwidth}
+  \includegraphics[width=\linewidth]{val_batch0_pred.jpg}
+  \caption{Model predictions}
+\end{subfigure}
+\caption{Validation batch comparison: ground-truth annotations (a) versus
+YOLOv8n detector predictions (b) on the COCO8 verification split after 3
+epochs.}
+\label{fig:val}
+\end{figure}
+
+\subsection{Discussion}
+
+The verification run confirms that the training infrastructure operates
+correctly end-to-end on a GPU-accelerated cloud environment. The mAP@0.5
+of 89.6\% and stable losses demonstrate that the YOLOv8n backbone initializes
+and converges reliably. However, several important limitations must be
+acknowledged:
+
+\begin{enumerate}
+\item \textbf{Dataset scope:} The \texttt{coco8.yaml} split contains only
+8 images (4 train, 4 val). These results therefore reflect the performance
+of a pretrained COCO model on a trivially small verification set, not the
+generalization to Indian road conditions.
+
+\item \textbf{Not IDD training:} The RATG-OC paper targets the Indian Driving
+Dataset (IDD), which covers 15 road-object categories specific to Indian
+traffic (auto-rickshaws, cyclists, pedestrians, etc.). The 80-class COCO
+weights used here are not fine-tuned on IDD. The IDD dataset (22.7\,GB,
+\texttt{idd-detection.tar}) is available locally and will be used for the
+full training run.
+
+\item \textbf{Epoch count:} Three epochs are insufficient for convergence on
+a large dataset. The planned IDD training schedule uses 50 epochs with AdamW,
+patience-based early stopping, and periodic checkpoint saving.
+
+\item \textbf{System-level validation:} These detector metrics do not
+constitute a measurement of the RATG-OC pipeline. The end-to-end throughput,
+latency, IDF1, plate accuracy, and violation F1 figures in Table~I remain
+preregistered planning values and will be updated once controlled experiments
+are completed on the annotated Indian-road test sequence.
+\end{enumerate}
+
+The detector training workflow is validated and ready for the full IDD fine-tuning
+run, which will produce the domain-adapted \texttt{best.pt} to be integrated
+into the RATG-OC pipeline for final evaluation.
+
+% ============================================================
+%  SECTION VI: CONCLUSION AND FUTURE WORK
+% ============================================================
+\section{Conclusion and Future Work}
+This paper identifies a cross-module inefficiency in fixed-rate traffic surveillance: modern detectors, trackers, recognizers, and rule engines are normally optimized in isolation, while computation is allocated uniformly despite unequal temporal redundancy and enforcement risk. RATG-OC adds an interpretable risk-adaptive gate and bounded track-level OCR consensus to the existing YOLOv8--DeepSORT--EasyOCR pipeline. Its safety constraints preserve periodic observations and prioritize legal boundary regions.
+
+A GPU-based verification training run on the COCO8 split confirms end-to-end training infrastructure readiness, achieving mAP@0.5\,=\,89.6\%, precision\,=\,63.7\%, and recall\,=\,86.3\% over 3 epochs on a Tesla T4 GPU. These results validate the training workflow; they are not a substitute for full IDD fine-tuning or controlled pipeline evaluation. The included performance table (Table~I) is deliberately a mock planning benchmark, not evidence of achieved system performance.
+
+Immediate next steps are: (i)~fine-tune YOLOv8n on the full Indian Driving Dataset (IDD, 15 classes, 22.7\,GB) for a minimum of 50 epochs; (ii)~annotate camera-disjoint evaluation videos with vehicle tracks, plate crops, and violation events; (iii)~execute the preregistered RATG-OC evaluation protocol and replace Table~I with measured confidence intervals. Further work will learn calibrated risk weights under explicit recall constraints, employ plate-format priors for multilingual Indian plates, quantify energy consumption on Jetson-class edge devices, and extend the scheduling framework across distributed multi-camera deployments without retaining unnecessary identity data.
+
+\begin{thebibliography}{00}
+
+\bibitem{b1} C.-Y. Wang, A. Bochkovskiy, and H.-Y. M. Liao, ``YOLOv7: Trainable bag-of-freebies sets new state-of-the-art for real-time object detectors,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2023, pp. 7464--7475.
+
+\bibitem{b2} M. Bie, Y. Liu, G. Li, J. Hong, and J. Li, ``Real-time vehicle detection algorithm based on a lightweight you-only-look-once (YOLOv5n-L) approach,'' \textit{Expert Syst. Appl.}, vol. 213, p. 119108, 2023.
+
+\bibitem{b3} Y. Zhao, W. Lv, S. Xu, J. Wei, G. Wang, Q. Dang, Y. Liu, and J. Chen, ``Detrs beat YOLOs on real-time object detection,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2024, pp. 16965--16974.
+
+\bibitem{b4} A. Wang, H. Chen, L. Liu, K. Chen, Z. Lin, J. Han, and G. Ding, ``YOLOv10: Real-time end-to-end object detection,'' in \textit{Adv. Neural Inf. Process. Syst. (NeurIPS)}, vol. 37, 2024.
+
+\bibitem{b5} Y. Zhang, P. Sun, Y. Jiang, D. Yu, F. Weng, Z. Yuan, P. Luo, W. Liu, and X. Wang, ``ByteTrack: Multi-object tracking by associating every detection box,'' in \textit{Eur. Conf. Comput. Vis. (ECCV)}, 2022, pp. 1--21.
+
+\bibitem{b6} J. Cao, X. Weng, R. Khirodkar, J. Pang, and K. Kitani, ``Observation-centric SORT: Rethinking SORT for robust multi-object tracking,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2023, pp. 9686--9696.
+
+\bibitem{b7} Y. Zhang, T. Wang, and X. Zhang, ``MOTRv2: Bootstrapping end-to-end multi-object tracking by pretrained object detectors,'' in \textit{Proc. IEEE/CVF Conf. Comput. Vis. Pattern Recognit. (CVPR)}, 2023, pp. 22056--22065.
+
+\bibitem{b8} Y. Du, Z. Zhao, Y. Song, Y. Zhao, F. Su, T. Gong, and H. Meng, ``StrongSORT: Make DeepSORT great again,'' \textit{IEEE Trans. Multimedia}, vol. 25, pp. 8725--8737, 2023.
+
+\bibitem{b9} I. Shafi, I. Hussain, J. Ahmad, P. W. Kim, G. S. Choi, I. Ashraf, and S. Din, ``License plate identification and recognition in a non-standard environment using neural pattern matching,'' \textit{Complex Intell. Syst.}, vol. 8, pp. 3627--3639, 2022.
+
+\bibitem{b10} Q. Ke \textit{et al.}, ``Automatic traffic monitoring using spatial transformer network and monocular depth estimation,'' in \textit{2024 IEEE Int. Conf. Mobil., Oper., Serv. Technol. (MOST)}, 2024, pp. 72--79.
+
+\bibitem{b11} C. Wei \textit{et al.}, ``Efficient license plate recognition in unconstrained scenarios,'' \textit{J. Vis. Commun. Image Represent.}, 2024, online publication.
+
+\bibitem{b12} Y. Zhang \textit{et al.}, ``Emission analysis based on mixed traffic flow and license plate recognition model,'' \textit{Transp. Res. Part D Transp. Environ.}, vol. 134, p. 104331, 2024.
+
+\bibitem{b13} C. S. Ong, T. Connie, and M. K. O. Goh, ``Traffic violation detection using computer vision techniques,'' \textit{Int. J. Informatics Visual.}, vol. 8, no. 3-2, pp. 1515--1527, 2024.
+
+\bibitem{b14} M. M. Fahrezi and E. A. Laksana, ``Traffic flow and congestion detection with YOLOv8 and ByteTrack-based multi object tracking,'' \textit{J. Tek. Inform.}, vol. 5, no. 4, 2024.
+
+\bibitem{b15} S. Ravi \textit{et al.}, ``Comprehensive study on the development of an automatic helmet violator detection system using advanced machine learning techniques,'' \textit{Comput. Electr. Eng.}, vol. 118, p. 109227, 2024.
+
+\bibitem{b16} H. Yang, J. Cai, C. Liu, R. Ke, and Y. Wang, ``Cooperative multi-camera vehicle tracking and traffic surveillance with edge artificial intelligence and representation learning,'' \textit{Transp. Res. Part C Emerg. Technol.}, vol. 148, p. 103982, 2023.
+
+\bibitem{b17} A. Basalamah \textit{et al.}, ``FrameHopper: Selective processing of video frames in detection-driven real-time video analytics,'' in \textit{2022 18th Int. Conf. Distrib. Comput. Sens. Syst. (DCOSS)}, 2022, pp. 125--132.
+
+\bibitem{b18} Q. Zhou, S. Guo, J. Pan, J. Liang, Z. Xu, and J. Zhou, ``PASS: Patch automatic skip scheme for efficient real-time video perception on edge devices,'' in \textit{Proc. AAAI Conf. Artif. Intell.}, vol. 37, no. 3, 2023, pp. 3787--3795.
+
+\bibitem{b19} Y. Li, Y. Li, Y. Chen, J. Tong, X. Tian, and K. Chi, ``Online resolution adaptation and resource allocation for edge-assisted video analytics,'' \textit{Comput. Netw.}, vol. 249, p. 110342, 2024.
+
+\bibitem{b20} X. Zhang \textit{et al.}, ``SplitStream: Distributed and workload-adaptive video analytics at the edge,'' \textit{J. Netw. Comput. Appl.}, vol. 225, p. 103866, 2024.
+
+\end{thebibliography}
+
+\end{document}

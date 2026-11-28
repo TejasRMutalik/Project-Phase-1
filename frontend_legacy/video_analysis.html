@@ -249,7 +249,7 @@
         formData.append('file', file);
 
         try {
-            const res = await fetch('/api/upload_video', {
+            const res = await fetch('http://127.0.0.1:8000/api/upload_video', {
                 method: 'POST',
                 body: formData
             });

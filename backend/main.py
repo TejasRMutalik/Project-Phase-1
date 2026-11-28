@@ -10,6 +10,7 @@ import uvicorn
 
 # Ensure backend directory in sys.path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+os.environ.setdefault("YOLO_CONFIG_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "Ultralytics"))
 
 from db.session import init_db
 from src.pipeline.pipeline import SurveillancePipeline
@@ -46,12 +47,17 @@ app.include_router(upload_router)
 app.include_router(config_router)
 
 # Mount frontend static directory
+legacy_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend_legacy")
 frontend_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend")
-if os.path.exists(frontend_dir):
+
+if os.path.exists(legacy_dir):
+    logger.info(f"Serving static frontend from {legacy_dir}")
+    app.mount("/", StaticFiles(directory=legacy_dir, html=True), name="frontend")
+elif os.path.exists(frontend_dir):
     logger.info(f"Serving frontend from {frontend_dir}")
     app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
 else:
-    logger.warning(f"Frontend directory not found at {frontend_dir}.")
+    logger.warning("No frontend static directory found.")
 
 if __name__ == "__main__":
     logger.info("Starting Project Phase 1 Backend Server on http://0.0.0.0:8000...")

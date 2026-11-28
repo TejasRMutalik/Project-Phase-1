@@ -19,7 +19,7 @@ class VehicleDetector:
         self.conf_threshold = 0.3 # Default threshold (or from config)
         self.iou_threshold = 0.45
         self.allowed_classes = [2, 3, 5, 7] # car, motorcycle, bus, truck
-        self.weights_path = "weights/yolov8n.pt"
+        self.weights_path = "best.pt"
 
         self._load_config()
         self._load_model()

@@ -14,9 +14,19 @@ from src.api import shared
 logger = logging.getLogger("ProjectPhase1")
 router = APIRouter()
 
-SAMPLE_VIDEO = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "assets", "sample_traffic.mp4"
-)
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+CANDIDATE_VIDEOS = [
+    os.path.join(PROJECT_ROOT, "frontend", "public", "assets", "videos", "sample_traffic.mp4"),
+    os.path.join(PROJECT_ROOT, "frontend", "assets", "videos", "traffic_main.mp4"),
+    os.path.join(PROJECT_ROOT, "frontend_legacy", "assets", "videos", "traffic_main.mp4"),
+    os.path.join(PROJECT_ROOT, "assets", "sample_traffic.mp4"),
+]
+
+def get_sample_video():
+    for p in CANDIDATE_VIDEOS:
+        if os.path.exists(p):
+            return p
+    return None
 
 
 @router.get("/api/status")
@@ -60,22 +70,35 @@ async def websocket_live_feed(websocket: WebSocket):
     db = SessionLocal()
     try:
         while True:
-            cap = cv2.VideoCapture(SAMPLE_VIDEO)
+            video_path = get_sample_video()
+            if not video_path:
+                await asyncio.sleep(2.0)
+                continue
+
+            cap = cv2.VideoCapture(video_path)
+            if not cap.isOpened():
+                await asyncio.sleep(2.0)
+                continue
+
             fidx = 0
             last_frame_time = time.time()
+            loop = asyncio.get_running_loop()
             while cap.isOpened():
                 ret, frame = cap.read()
                 if not ret:
                     break
                 fidx += 1
                 if shared.pipeline:
-                    result = shared.pipeline.process_frame(frame, frame_idx=fidx, camera_id="CAM-01", db=db)
+                    result = await loop.run_in_executor(
+                        None, shared.pipeline.process_frame, frame, fidx, "CAM-01", db
+                    )
                     now = time.time()
                     result["fps"] = round(1.0 / max(now - last_frame_time, 1e-6), 1)
                     last_frame_time = now
                     await websocket.send_json(result)
-                await asyncio.sleep(0.05)  # ~20 FPS loop for real-time live preview
+                await asyncio.sleep(0.04)
             cap.release()
+            await asyncio.sleep(0.5)
     except WebSocketDisconnect:
         shared.manager.disconnect(websocket)
     except Exception as e:

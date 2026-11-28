@@ -192,6 +192,21 @@ async def get_job_results(job_id: str, db: Session = Depends(get_db)):
             "plate_confidence": v.plate_confidence
         })
 
+    items = []
+    for d in detections:
+        v = next((viol for viol in violations if viol.detection_id == d.id), None)
+        items.append({
+            "id": d.id,
+            "track_id": d.track_id,
+            "vehicle_class": d.vehicle_class,
+            "confidence": d.confidence or 0.0,
+            "plate_number": d.plate_number or "UNKNOWN",
+            "plate_confidence": d.plate_confidence or 0.0,
+            "violation_type": v.violation_type if v else None,
+            "speed_kmh": d.speed_kmh or 0.0,
+            "timestamp": d.timestamp.isoformat() if d.timestamp else None
+        })
+
     return {
         "job_id": job.id,
         "filename": job.filename,
@@ -199,6 +214,7 @@ async def get_job_results(job_id: str, db: Session = Depends(get_db)):
         "vehicles_detected": len(detections),
         "violations_flagged": len(violations),
         "plates_read": plates_read,
+        "results": items,
         "violations": violation_rows
     }
 

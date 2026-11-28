@@ -17,6 +17,8 @@ ENV/
 # Environment & local settings
 .env
 .env.local
+backend/Ultralytics/
+Ultralytics/
 
 # IDEs and Editors
 .vscode/

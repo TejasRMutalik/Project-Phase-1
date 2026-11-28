@@ -102,10 +102,18 @@ export default function VideoAnalysisPage() {
       const res = await fetch(`/api/jobs/${jobId}/results`);
       if (res.ok) {
         const data = await res.json();
-        setResults(data);
+        const list = Array.isArray(data)
+          ? data
+          : Array.isArray(data.results)
+            ? data.results
+            : Array.isArray(data.violations)
+              ? data.violations
+              : [];
+        setResults(list);
       }
     } catch (err) {
       console.error("Error fetching results:", err);
+      setResults([]);
     } finally {
       setLoadingResults(false);
     }
@@ -129,10 +137,18 @@ export default function VideoAnalysisPage() {
     formData.append("file", file);
 
     try {
-      const res = await fetch("/api/upload_video", {
+      let res = await fetch("/api/upload_video", {
         method: "POST",
         body: formData,
       });
+
+      // If Next.js proxy rejects large body (>10MB), upload directly to backend
+      if (!res.ok && (res.status === 413 || res.status >= 500)) {
+        res = await fetch("http://127.0.0.1:8000/api/upload_video", {
+          method: "POST",
+          body: formData,
+        });
+      }
 
       if (res.ok) {
         const data = await res.json();
@@ -164,7 +180,7 @@ export default function VideoAnalysisPage() {
     window.open(`/api/jobs/${currentJob.id}/report.csv`, "_blank");
   };
 
-  const filteredResults = results.filter((r) => {
+  const filteredResults = (Array.isArray(results) ? results : []).filter((r) => {
     if (filterType === "VIOLATIONS_ONLY") return !!r.violation_type;
     if (filterType === "CLEAN_ONLY") return !r.violation_type;
     return true;
@@ -248,13 +264,12 @@ export default function VideoAnalysisPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     <span
-                      className={`text-xs font-mono px-2.5 py-1 rounded-md font-bold uppercase ${
-                        currentJob.status === "COMPLETED"
-                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                          : currentJob.status === "PROCESSING"
+                      className={`text-xs font-mono px-2.5 py-1 rounded-md font-bold uppercase ${currentJob.status === "COMPLETED"
+                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                        : currentJob.status === "PROCESSING"
                           ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 animate-pulse"
                           : "bg-slate-800 text-slate-300"
-                      }`}
+                        }`}
                     >
                       {currentJob.status}
                     </span>
@@ -332,21 +347,19 @@ export default function VideoAnalysisPage() {
             <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setFilterType("ALL")}
-                className={`px-3 py-1 rounded text-xs font-mono font-semibold transition-colors ${
-                  filterType === "ALL"
-                    ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
-                    : "text-slate-400 hover:bg-white/5"
-                }`}
+                className={`px-3 py-1 rounded text-xs font-mono font-semibold transition-colors ${filterType === "ALL"
+                  ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
+                  : "text-slate-400 hover:bg-white/5"
+                  }`}
               >
                 All Records ({results.length})
               </button>
               <button
                 onClick={() => setFilterType("VIOLATIONS_ONLY")}
-                className={`px-3 py-1 rounded text-xs font-mono font-semibold transition-colors ${
-                  filterType === "VIOLATIONS_ONLY"
-                    ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                    : "text-slate-400 hover:bg-white/5"
-                }`}
+                className={`px-3 py-1 rounded text-xs font-mono font-semibold transition-colors ${filterType === "VIOLATIONS_ONLY"
+                  ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                  : "text-slate-400 hover:bg-white/5"
+                  }`}
               >
                 Violations ({results.filter((r) => r.violation_type).length})
               </button>
@@ -372,11 +385,10 @@ export default function VideoAnalysisPage() {
                     <td className="py-2.5 text-slate-300">{item.vehicle_class}</td>
                     <td className="py-2.5">
                       <span
-                        className={`px-2 py-0.5 rounded font-semibold text-xs ${
-                          item.plate_number && item.plate_number !== "UNKNOWN"
-                            ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
-                            : "text-slate-400"
-                        }`}
+                        className={`px-2 py-0.5 rounded font-semibold text-xs ${item.plate_number && item.plate_number !== "UNKNOWN"
+                          ? "bg-cyan-500/15 text-cyan-300 border border-cyan-500/30"
+                          : "text-slate-400"
+                          }`}
                       >
                         {item.plate_number || "UNKNOWN"}
                       </span>
@@ -431,22 +443,20 @@ export default function VideoAnalysisPage() {
               <div
                 key={job.id}
                 onClick={() => selectJob(job)}
-                className={`p-3.5 rounded-lg border cursor-pointer transition-all ${
-                  currentJob?.id === job.id
-                    ? "bg-cyan-500/15 border-cyan-500 shadow-md shadow-cyan-500/10"
-                    : "bg-slate-900/50 border-white/5 hover:bg-white/5"
-                }`}
+                className={`p-3.5 rounded-lg border cursor-pointer transition-all ${currentJob?.id === job.id
+                  ? "bg-cyan-500/15 border-cyan-500 shadow-md shadow-cyan-500/10"
+                  : "bg-slate-900/50 border-white/5 hover:bg-white/5"
+                  }`}
               >
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[10px] font-mono text-slate-400">ID: {job.id.slice(0, 8)}...</span>
                   <span
-                    className={`text-[9px] font-mono px-1.5 py-0.2 rounded font-bold uppercase ${
-                      job.status === "COMPLETED"
-                        ? "bg-emerald-500/20 text-emerald-400"
-                        : job.status === "PROCESSING"
+                    className={`text-[9px] font-mono px-1.5 py-0.2 rounded font-bold uppercase ${job.status === "COMPLETED"
+                      ? "bg-emerald-500/20 text-emerald-400"
+                      : job.status === "PROCESSING"
                         ? "bg-cyan-500/20 text-cyan-300 animate-pulse"
                         : "bg-slate-800 text-slate-400"
-                    }`}
+                      }`}
                   >
                     {job.status}
                   </span>

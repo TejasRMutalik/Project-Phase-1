@@ -1,5 +1,5 @@
 model:
-  yolo_weights: "weights/yolov8n.pt"
+  yolo_weights: "best.pt"
   confidence_threshold: 0.25
   iou_threshold: 0.45
   classes: [2, 3, 5, 7] # car, motorcycle, bus, truck

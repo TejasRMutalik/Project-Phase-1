@@ -103,9 +103,9 @@ export default function DashboardPage() {
       const res = await fetch("/api/jobs?limit=4");
       if (res.ok) {
         const data = await res.json();
-        const normalized = (data || []).map((j: any) => ({
+        const normalized = (data || []).map((j: any, idx: number) => ({
           ...j,
-          id: String(j.id || j.job_id || Math.random()),
+          id: String(j.id || j.job_id || `job-${idx}-${Math.random()}`),
         }));
         setRecentUploads(normalized);
       }
@@ -174,7 +174,7 @@ export default function DashboardPage() {
               // Prepend to table
               setTableRows(prev => [
                 {
-                  id: String(Date.now() + Math.random()),
+                  id: `${Date.now()}-${Math.random()}-${v.track_id}`,
                   plate_number: v.plate_number || "UNKNOWN",
                   vehicle_class: v.vehicle_class,
                   confidence: Math.round(v.confidence * 100),
@@ -189,7 +189,7 @@ export default function DashboardPage() {
               const newLogs: LogEntry[] = [];
               if (data.ratg_mode === "PRIMARY") {
                 newLogs.push({
-                  id: String(Date.now() + 1),
+                  id: `${Date.now()}-${Math.random()}-yolo-${v.track_id}`,
                   time: nowTime,
                   source: "YOLOv8",
                   message: `Detected ${v.vehicle_class} (Conf: ${v.confidence})`
@@ -197,7 +197,7 @@ export default function DashboardPage() {
               }
               if (v.plate_number && v.plate_number !== "UNKNOWN") {
                 newLogs.push({
-                  id: String(Date.now() + 2),
+                  id: `${Date.now()}-${Math.random()}-ocr-${v.track_id}`,
                   time: nowTime,
                   source: "EasyOCR",
                   message: `Plate Read: ${v.plate_number} ${v.plate_locked ? "[LOCKED]" : ""}`
