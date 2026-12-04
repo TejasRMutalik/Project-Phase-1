@@ -74,7 +74,7 @@ def run_benchmark(
         for v in vehicles:
             tid = str(v.get("track_id"))
             unique_track_ids.add(tid)
-            if v.get("ocr_invoked", False) or not enable_ratg:
+            if v.get("ocr_invoked", False):
                 ocr_calls += 1
             if v.get("plate_number", "UNKNOWN") != "UNKNOWN":
                 plates_read += 1

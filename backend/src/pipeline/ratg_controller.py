@@ -146,13 +146,16 @@ class RATGGovernor:
         #   - Vehicle in immediate boundary zone (z_t >= tau_Z), OR
         #   - Tentative (unconfirmed) tracks need consecutive hits to confirm, OR
         #   - Scene has motion while no tracks are currently active
-        has_tentative = any(not t.get("confirmed", True) for t in tracks)
+        # Only force confirmation hold when few tracks exist (sparse entry),
+        # so dense 20+ vehicle intersections don't lock into 100% PRIMARY mode.
+        tentative_count = sum(1 for t in tracks if not t.get("confirmed", True))
+        has_sparse_tentative = (len(tracks) <= 4 and tentative_count > 0)
         empty_scene_motion = (len(tracks) == 0) and (d_t > 0.12)
         force_override = (
             (frame_idx <= 1)
             or (elapsed >= self.k_max)
             or (z_t >= self.tau_z)
-            or has_tentative
+            or has_sparse_tentative
             or empty_scene_motion
         )
 
