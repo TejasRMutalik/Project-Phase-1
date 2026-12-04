@@ -5,6 +5,7 @@ import yaml
 from fastapi import APIRouter, HTTPException
 
 from src.api.shared import CONFIG_PATH
+from src.api import shared
 
 router = APIRouter()
 
@@ -40,6 +41,8 @@ async def update_config(new_config: Dict[str, Any]):
         merged = _deep_merge(current, new_config)
         with open(CONFIG_PATH, "w") as f:
             yaml.safe_dump(merged, f, default_flow_style=False)
+        if shared.pipeline and hasattr(shared.pipeline, "reload_config"):
+            shared.pipeline.reload_config()
         return {"status": "success", "message": "Configuration updated successfully."}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

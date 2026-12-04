@@ -72,7 +72,7 @@ export default function VideoAnalysisPage() {
 
   // Poll active job progress
   useEffect(() => {
-    if (!currentJob || currentJob.status === "COMPLETED" || currentJob.status === "FAILED") {
+    if (!currentJob || !currentJob.id || currentJob.status === "COMPLETED" || currentJob.status === "FAILED") {
       return;
     }
 

@@ -143,8 +143,18 @@ class RATGGovernor:
         # Fire primary detection if:
         #   - Risk exceeds threshold tau_D, OR
         #   - Detector age reached hard ceiling K_max, OR
-        #   - Vehicle in immediate boundary zone (z_t >= tau_Z)
-        force_override = (frame_idx <= 1) or (elapsed >= self.k_max) or (z_t >= self.tau_z)
+        #   - Vehicle in immediate boundary zone (z_t >= tau_Z), OR
+        #   - Tentative (unconfirmed) tracks need consecutive hits to confirm, OR
+        #   - Scene has motion while no tracks are currently active
+        has_tentative = any(not t.get("confirmed", True) for t in tracks)
+        empty_scene_motion = (len(tracks) == 0) and (d_t > 0.12)
+        force_override = (
+            (frame_idx <= 1)
+            or (elapsed >= self.k_max)
+            or (z_t >= self.tau_z)
+            or has_tentative
+            or empty_scene_motion
+        )
 
         if self.last_mode == "PRIMARY":
             # Hysteresis: to leave primary mode, risk must drop below tau_d - delta

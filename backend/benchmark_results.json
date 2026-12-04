@@ -1,0 +1,36 @@
+{
+  "video": "C:\\Users\\umar\\.gemini\\antigravity\\brain\\52dd9731-8e01-465b-95e8-bbefed8af972\\.user_uploaded\\media_1796420200853_b06394af.mp4",
+  "frames_limit": 25,
+  "results": {
+    "Baseline Pipeline": {
+      "frames": 26,
+      "wall_time": 108.38808703422546,
+      "throughput_fps": 0.23987876076999162,
+      "mean_latency_ms": 4320.006675720215,
+      "p95_latency_ms": 7248.287105560302,
+      "peak_memory_gb": 0.38611602783203125,
+      "detector_invocations_pct": 96.15384615384616,
+      "ocr_calls_pct": 100.0,
+      "total_vehicles_tracked": 394,
+      "unique_tracks": 28,
+      "plates_read": 12,
+      "plates_locked": 0,
+      "unique_plates_locked": 0
+    },
+    "RATG-OC (Proposed)": {
+      "frames": 26,
+      "wall_time": 92.10008192062378,
+      "throughput_fps": 0.28230159471962285,
+      "mean_latency_ms": 3674.568090438843,
+      "p95_latency_ms": 4846.364927291869,
+      "peak_memory_gb": 1.2421150207519531,
+      "detector_invocations_pct": 96.15384615384616,
+      "ocr_calls_pct": 92.38578680203045,
+      "total_vehicles_tracked": 394,
+      "unique_tracks": 28,
+      "plates_read": 12,
+      "plates_locked": 12,
+      "unique_plates_locked": 1
+    }
+  }
+}

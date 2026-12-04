@@ -38,7 +38,6 @@ npm run dev
 - **Next.js Video Analysis**: [http://localhost:3000/video-analysis](http://localhost:3000/video-analysis)
 - **Next.js System Settings**: [http://localhost:3000/settings](http://localhost:3000/settings)
 - **FastAPI Interactive API Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
-- **Legacy Static Dashboard**: [http://localhost:8000/dashboard.html](http://localhost:8000/dashboard.html)
 
 ---
 

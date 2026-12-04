@@ -4,6 +4,12 @@ import yaml
 import numpy as np
 
 try:
+    import torch
+    _CUDA_AVAILABLE = torch.cuda.is_available()
+except ImportError:
+    _CUDA_AVAILABLE = False
+
+try:
     from deep_sort_realtime.deepsort_tracker import DeepSort
 except ImportError:
     DeepSort = None
@@ -41,7 +47,7 @@ class DeepSortTracker:
                 n_init=self.n_init,
                 nn_budget=self.nn_budget,
                 embedder="mobilenet",
-                embedder_gpu=False
+                embedder_gpu=_CUDA_AVAILABLE
             )
         else:
             logger.warning("deep_sort_realtime not installed. Falling back to mock tracker.")
@@ -101,7 +107,8 @@ class DeepSortTracker:
                     "track_id": track_id,
                     "bbox": [float(ltrb[0]), float(ltrb[1]), float(ltrb[2]), float(ltrb[3])],
                     "class_id": cls_id,
-                    "confidence": track.det_conf if track.det_conf is not None else 1.0
+                    "confidence": track.det_conf if track.det_conf is not None else 1.0,
+                    "confirmed": bool(track.is_confirmed()),
                 })
         else:
             # Fallback mock tracking

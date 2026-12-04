@@ -18,7 +18,6 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 CANDIDATE_VIDEOS = [
     os.path.join(PROJECT_ROOT, "frontend", "public", "assets", "videos", "sample_traffic.mp4"),
     os.path.join(PROJECT_ROOT, "frontend", "assets", "videos", "traffic_main.mp4"),
-    os.path.join(PROJECT_ROOT, "frontend_legacy", "assets", "videos", "traffic_main.mp4"),
     os.path.join(PROJECT_ROOT, "assets", "sample_traffic.mp4"),
 ]
 
@@ -32,14 +31,41 @@ def get_sample_video():
 @router.get("/api/status")
 async def get_status():
     """System operational status endpoint."""
+    sig_mode = "AUTO"
+    sig_state = "GREEN"
+    if shared.pipeline and hasattr(shared.pipeline, "violation_engine"):
+        sig_mode = shared.pipeline.violation_engine.signal_mode
+        sig_state = shared.pipeline.violation_engine.get_current_light_status()
     return {
         "status": "operational",
         "active_cameras": 1,
         "version": "1.0.0",
         "ml_engine": "YOLOv8 + DeepSORT + EasyOCR",
         "scheduling_governor": "RATG-OC (Risk-Adaptive Temporal Gating)",
-        "gating_enabled": getattr(shared.pipeline, "ratg_enabled", True) if shared.pipeline else True
+        "gating_enabled": getattr(shared.pipeline, "ratg_enabled", True) if shared.pipeline else True,
+        "signal_mode": sig_mode,
+        "signal_state": sig_state,
     }
+
+
+@router.get("/api/signal")
+async def get_signal():
+    if not shared.pipeline or not hasattr(shared.pipeline, "violation_engine"):
+        return {"mode": "AUTO", "state": "GREEN"}
+    ve = shared.pipeline.violation_engine
+    return {"mode": ve.signal_mode, "state": ve.get_current_light_status()}
+
+
+@router.post("/api/signal")
+async def set_signal(payload: dict):
+    mode = str(payload.get("mode", "AUTO")).upper()
+    if mode not in ("AUTO", "RED", "GREEN"):
+        return {"status": "error", "message": "mode must be AUTO, RED, or GREEN"}
+    if shared.pipeline and hasattr(shared.pipeline, "violation_engine"):
+        ve = shared.pipeline.violation_engine
+        ve.set_signal_mode(mode)
+        return {"status": "success", "mode": ve.signal_mode, "state": ve.get_current_light_status()}
+    return {"status": "error", "message": "Pipeline not initialized"}
 
 
 @router.get("/api/violations")

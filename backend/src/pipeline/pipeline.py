@@ -16,10 +16,15 @@ from db.models import VehicleDetection, Violation
 logger = logging.getLogger(__name__)
 
 CLASS_NAME_MAP = {
-    2: "Car",
-    3: "Motorcycle",
-    5: "Bus",
-    7: "Truck"
+    1: "Autorickshaw",
+    2: "Bicycle",
+    3: "Bus",
+    4: "Car",
+    5: "Caravan",
+    6: "Motorcycle",
+    11: "Trailer",
+    13: "Truck",
+    14: "Vehicle",
 }
 
 class SurveillancePipeline:
@@ -39,6 +44,13 @@ class SurveillancePipeline:
 
         self._last_tracks = []
         self._load_ratg_config()
+
+    def reload_config(self):
+        """Hot-reload YAML configuration for detector, violation engine, and RATG-OC."""
+        self.detector._load_config()
+        self.violation_engine._load_config()
+        self._load_ratg_config()
+        logger.info("Hot-reloaded pipeline configuration.")
 
     def _load_ratg_config(self):
         cfg = {}
@@ -74,6 +86,7 @@ class SurveillancePipeline:
     def reset(self):
         """Reset internal caches, governor stats, and tracking history."""
         self.governor.reset()
+        self.violation_engine.reset()
         self.consensus_cache = TrackLevelOCRConsensus(
             tau_l=self.consensus_cache.tau_l,
             tau_c=self.consensus_cache.tau_c,
@@ -105,7 +118,7 @@ class SurveillancePipeline:
             return {"frame_idx": frame_idx, "camera_id": camera_id, "vehicles": [], "violations": []}
 
         h, w = frame.shape[:2]
-        stop_line_y = getattr(self.violation_engine, "stop_line_y", 250)
+        stop_line_y = self.violation_engine.get_stop_line_y(h)
         mean_cov = self.tracker.get_mean_covariance_trace()
 
         # 1. Risk Governor & Gating Decision (Eq. 1 & Eq. 2)
@@ -145,7 +158,11 @@ class SurveillancePipeline:
             class_id = track.get("class_id", 2)
             conf = track.get("confidence", 0.0)
 
-            vehicle_class = CLASS_NAME_MAP.get(class_id, "Vehicle")
+            model_names = getattr(getattr(self.detector, "model", None), "names", None) or {}
+            if class_id in model_names:
+                vehicle_class = str(model_names[class_id]).strip().title()
+            else:
+                vehicle_class = CLASS_NAME_MAP.get(class_id, "Vehicle")
 
             # Crop vehicle bounding box safely
             x1, y1, x2, y2 = [int(v) for v in bbox]
@@ -181,10 +198,15 @@ class SurveillancePipeline:
             track_info = {
                 "track_id": track_id,
                 "bbox": bbox,
-                "class_id": class_id
+                "class_id": class_id,
+                "vehicle_class": vehicle_class,
             }
             violations_list, speed_kmh = self.violation_engine.evaluate(
-                track_info, frame_idx=frame_idx, light_status=light_status, vehicle_crop=vehicle_crop
+                track_info,
+                frame_idx=frame_idx,
+                light_status=light_status,
+                vehicle_crop=vehicle_crop,
+                frame_height=h,
             )
 
             vehicle_data = {

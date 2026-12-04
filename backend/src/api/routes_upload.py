@@ -8,6 +8,7 @@ import logging
 import cv2
 from fastapi import APIRouter, UploadFile, File, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import StreamingResponse, FileResponse
+from sqlalchemy import func, distinct
 from sqlalchemy.orm import Session
 
 from db.session import get_db, SessionLocal
@@ -144,7 +145,12 @@ async def list_jobs(limit: int = 4, db: Session = Depends(get_db)):
     jobs = db.query(UploadJob).order_by(UploadJob.created_at.desc()).limit(limit).all()
     result = []
     for job in jobs:
-        vehicle_count = db.query(VehicleDetection).filter(VehicleDetection.job_id == job.id).count()
+        vehicle_count = (
+            db.query(func.count(distinct(VehicleDetection.track_id)))
+            .filter(VehicleDetection.job_id == job.id)
+            .scalar()
+            or 0
+        )
         violation_count = (
             db.query(Violation)
             .join(VehicleDetection, Violation.detection_id == VehicleDetection.id)
@@ -166,6 +172,38 @@ async def list_jobs(limit: int = 4, db: Session = Depends(get_db)):
     return result
 
 
+@router.get("/api/jobs/{job_id}")
+async def get_job_status(job_id: str, db: Session = Depends(get_db)):
+    """Get status and summary counts for one upload job."""
+    job = db.query(UploadJob).filter(UploadJob.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    vehicle_count = (
+        db.query(func.count(distinct(VehicleDetection.track_id)))
+        .filter(VehicleDetection.job_id == job.id)
+        .scalar()
+        or 0
+    )
+    violation_count = (
+        db.query(Violation)
+        .join(VehicleDetection, Violation.detection_id == VehicleDetection.id)
+        .filter(VehicleDetection.job_id == job.id)
+        .count()
+    )
+    return {
+        "id": job.id,
+        "job_id": job.id,
+        "filename": job.filename,
+        "status": job.status,
+        "progress": job.progress,
+        "created_at": job.created_at.isoformat() if job.created_at else None,
+        "vehicles_detected": vehicle_count,
+        "violations_flagged": violation_count,
+        "thumbnail_url": f"/api/jobs/{job.id}/thumbnail",
+        "video_url": f"/api/jobs/{job.id}/video",
+    }
+
+
 @router.get("/api/jobs/{job_id}/results")
 async def get_job_results(job_id: str, db: Session = Depends(get_db)):
     """Detections + violations for one specific upload job."""
@@ -179,7 +217,32 @@ async def get_job_results(job_id: str, db: Session = Depends(get_db)):
         db.query(Violation).filter(Violation.detection_id.in_(detection_ids)).all()
         if detection_ids else []
     )
-    plates_read = sum(1 for d in detections if d.plate_number)
+    # Consolidate detections per unique track_id
+    by_track = {}
+    det_to_track = {}
+    for d in detections:
+        det_to_track[d.id] = d.track_id
+        existing = by_track.get(d.track_id)
+        if existing is None:
+            by_track[d.track_id] = d
+        else:
+            # Prefer row with a read plate or higher confidence
+            has_plate = bool(d.plate_number and d.plate_number != "UNKNOWN")
+            existing_has_plate = bool(existing.plate_number and existing.plate_number != "UNKNOWN")
+            if (has_plate and not existing_has_plate) or (
+                has_plate == existing_has_plate and (d.confidence or 0.0) > (existing.confidence or 0.0)
+            ):
+                by_track[d.track_id] = d
+
+    track_violation = {}
+    for v in violations:
+        tid = det_to_track.get(v.detection_id)
+        if tid is not None and tid not in track_violation:
+            track_violation[tid] = v.violation_type
+
+    plates_read = sum(
+        1 for d in by_track.values() if d.plate_number and d.plate_number != "UNKNOWN"
+    )
 
     violation_rows = []
     for v in violations:
@@ -193,8 +256,7 @@ async def get_job_results(job_id: str, db: Session = Depends(get_db)):
         })
 
     items = []
-    for d in detections:
-        v = next((viol for viol in violations if viol.detection_id == d.id), None)
+    for tid, d in by_track.items():
         items.append({
             "id": d.id,
             "track_id": d.track_id,
@@ -202,8 +264,8 @@ async def get_job_results(job_id: str, db: Session = Depends(get_db)):
             "confidence": d.confidence or 0.0,
             "plate_number": d.plate_number or "UNKNOWN",
             "plate_confidence": d.plate_confidence or 0.0,
-            "violation_type": v.violation_type if v else None,
-            "speed_kmh": d.speed_kmh or 0.0,
+            "violation_type": track_violation.get(tid),
+            "speed_kmh": getattr(d, "speed_kmh", 0.0) or 0.0,
             "timestamp": d.timestamp.isoformat() if d.timestamp else None
         })
 
@@ -211,7 +273,7 @@ async def get_job_results(job_id: str, db: Session = Depends(get_db)):
         "job_id": job.id,
         "filename": job.filename,
         "status": job.status,
-        "vehicles_detected": len(detections),
+        "vehicles_detected": len(by_track),
         "violations_flagged": len(violations),
         "plates_read": plates_read,
         "results": items,

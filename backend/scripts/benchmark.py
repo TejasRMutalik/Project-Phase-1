@@ -10,6 +10,7 @@ Benchmark comparing Baseline Pipeline vs RATG-OC (Proposed) matching Table I of 
 """
 import sys
 import os
+import json
 import time
 import argparse
 import psutil
@@ -21,9 +22,17 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from src.pipeline.pipeline import SurveillancePipeline
 
 
-def run_benchmark(sample_video: str, config_path: str, enable_ratg: bool, max_frames: int = None) -> dict:
+def run_benchmark(
+    sample_video: str,
+    config_path: str,
+    enable_ratg: bool,
+    max_frames: int = None,
+    disable_consensus: bool = False,
+) -> dict:
     pipeline = SurveillancePipeline(config_path)
     pipeline.ratg_enabled = enable_ratg
+    if disable_consensus:
+        pipeline.consensus_cache.tau_c = 1e9
 
     cap = cv2.VideoCapture(sample_video)
     if not cap.isOpened():
@@ -35,6 +44,8 @@ def run_benchmark(sample_video: str, config_path: str, enable_ratg: bool, max_fr
     track_frames_total = 0
     plates_read = 0
     plates_locked = 0
+    unique_track_ids = set()
+    unique_locked_plates = {}
 
     latencies = []
     process = psutil.Process(os.getpid())
@@ -61,12 +72,15 @@ def run_benchmark(sample_video: str, config_path: str, enable_ratg: bool, max_fr
         vehicles = result.get("vehicles", [])
         track_frames_total += len(vehicles)
         for v in vehicles:
+            tid = str(v.get("track_id"))
+            unique_track_ids.add(tid)
             if v.get("ocr_invoked", False) or not enable_ratg:
                 ocr_calls += 1
             if v.get("plate_number", "UNKNOWN") != "UNKNOWN":
                 plates_read += 1
             if v.get("plate_locked", False):
                 plates_locked += 1
+                unique_locked_plates[tid] = v.get("plate_number")
 
         mem = process.memory_info().rss / (1024 * 1024)
         if mem > peak_memory_mb:
@@ -93,19 +107,31 @@ def run_benchmark(sample_video: str, config_path: str, enable_ratg: bool, max_fr
         "detector_invocations_pct": det_invoc_pct,
         "ocr_calls_pct": ocr_calls_pct,
         "total_vehicles_tracked": track_frames_total,
+        "unique_tracks": len(unique_track_ids),
         "plates_read": plates_read,
-        "plates_locked": plates_locked
+        "plates_locked": plates_locked,
+        "unique_plates_locked": len(unique_locked_plates),
     }
 
 
 def main():
     parser = argparse.ArgumentParser(description="RATG-OC Table I Benchmark Runner")
     parser.add_argument("--frames", type=int, default=None, help="Limit number of frames to benchmark (default: all)")
-    parser.add_argument("--mode", choices=["both", "ratg", "baseline"], default="both", help="Execution mode")
+    parser.add_argument(
+        "--mode",
+        choices=["both", "ratg", "baseline", "ablations"],
+        default="both",
+        help="Execution mode",
+    )
+    parser.add_argument("--video", type=str, default=None, help="Path to video file")
+    parser.add_argument("--out", type=str, default=None, help="Optional JSON output path")
     args = parser.parse_args()
 
     config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "configs", "default.yaml")
-    sample_video = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "sample_traffic.mp4")
+    assets_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets")
+    hd_video = os.path.join(assets_dir, "hd_traffic.mp4")
+    default_video = hd_video if os.path.exists(hd_video) else os.path.join(assets_dir, "sample_traffic.mp4")
+    sample_video = args.video or default_video
 
     print("================================================================================")
     print("                RATG-OC TRAFFIC SURVEILLANCE BENCHMARK                          ")
@@ -115,19 +141,40 @@ def main():
 
     results = {}
 
-    if args.mode in ["both", "baseline"]:
-        print("[1/2] Benchmarking Baseline Pipeline (RATG disabled, 100% detector calls)...")
-        results["Baseline Pipeline"] = run_benchmark(sample_video, config_path, enable_ratg=False, max_frames=args.frames)
+    if args.mode in ["both", "baseline", "ablations"]:
+        print("[1] Benchmarking Baseline Pipeline (RATG disabled, no consensus locking)...")
+        results["Baseline Pipeline"] = run_benchmark(
+            sample_video, config_path, enable_ratg=False, max_frames=args.frames, disable_consensus=True
+        )
         print("  -> Baseline complete.")
 
-    if args.mode in ["both", "ratg"]:
-        print("[2/2] Benchmarking RATG-OC (Proposed: Adaptive Risk Gating + OCR Consensus)...")
-        results["RATG-OC (Proposed)"] = run_benchmark(sample_video, config_path, enable_ratg=True, max_frames=args.frames)
+    if args.mode == "ablations":
+        print("[2] Benchmarking Gating Alone (RATG enabled, no consensus locking)...")
+        results["Gating Alone"] = run_benchmark(
+            sample_video, config_path, enable_ratg=True, max_frames=args.frames, disable_consensus=True
+        )
+        print("  -> Gating Alone complete.")
+        print("[3] Benchmarking Consensus Alone (RATG disabled, consensus locking enabled)...")
+        results["Consensus Alone"] = run_benchmark(
+            sample_video, config_path, enable_ratg=False, max_frames=args.frames, disable_consensus=False
+        )
+        print("  -> Consensus Alone complete.")
+
+    if args.mode in ["both", "ratg", "ablations"]:
+        print("[4] Benchmarking RATG-OC (Proposed: Adaptive Risk Gating + OCR Consensus)...")
+        results["RATG-OC (Proposed)"] = run_benchmark(
+            sample_video, config_path, enable_ratg=True, max_frames=args.frames, disable_consensus=False
+        )
         print("  -> RATG-OC complete.\n")
 
     print("\n" + "=" * 80)
     print("TABLE I: EXPERIMENTAL BENCHMARK COMPARISON")
     print("=" * 80)
+
+    out_path = args.out or os.path.join(os.path.dirname(os.path.dirname(__file__)), "benchmark_results.json")
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump({"video": sample_video, "frames_limit": args.frames, "results": results}, f, indent=2)
+    print(f"Saved benchmark JSON to {out_path}")
     header = f"{'Metric':<34}"
     for name in results:
         header += f" {name:>20}"
@@ -142,8 +189,10 @@ def main():
         ("Detector invocations (% frames)", "detector_invocations_pct", "{:.1f}"),
         ("OCR calls (% track-frames)", "ocr_calls_pct", "{:.1f}"),
         ("Track-frames evaluated", "total_vehicles_tracked", "{:d}"),
+        ("Unique tracks", "unique_tracks", "{:d}"),
         ("Plates read count", "plates_read", "{:d}"),
         ("Plates locked count", "plates_locked", "{:d}"),
+        ("Unique plates locked", "unique_plates_locked", "{:d}"),
     ]
 
     for label, key, fmt in rows:
@@ -154,6 +203,11 @@ def main():
         print(row_str)
 
     print("=" * 80)
+
+    out_path = args.out or os.path.join(os.path.dirname(os.path.dirname(__file__)), "benchmark_results.json")
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump({"video": sample_video, "frames_limit": args.frames, "results": results}, f, indent=2)
+    print(f"Saved benchmark JSON to {out_path}")
 
 
 if __name__ == "__main__":

@@ -4,7 +4,6 @@ import asyncio
 import logging
 
 from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
@@ -46,18 +45,9 @@ app.include_router(live_router)
 app.include_router(upload_router)
 app.include_router(config_router)
 
-# Mount frontend static directory
-legacy_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend_legacy")
-frontend_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend")
-
-if os.path.exists(legacy_dir):
-    logger.info(f"Serving static frontend from {legacy_dir}")
-    app.mount("/", StaticFiles(directory=legacy_dir, html=True), name="frontend")
-elif os.path.exists(frontend_dir):
-    logger.info(f"Serving frontend from {frontend_dir}")
-    app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
-else:
-    logger.warning("No frontend static directory found.")
+@app.get("/")
+async def root():
+    return {"status": "ok", "app": "CityWatch RATG-OC API", "docs": "/docs"}
 
 if __name__ == "__main__":
     logger.info("Starting Project Phase 1 Backend Server on http://0.0.0.0:8000...")

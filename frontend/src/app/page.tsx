@@ -58,17 +58,20 @@ interface UploadJob {
 }
 
 export default function DashboardPage() {
-  // Stats
-  const [totalDetected, setTotalDetected] = useState<number>(1402);
-  const [activeTracks, setActiveTracks] = useState<number>(14);
-  const [platesRead, setPlatesRead] = useState<number>(1185);
-  const [flaggedViolations, setFlaggedViolations] = useState<number>(87);
+  // Stats (initialized to 0; populated from live backend API & WebSocket)
+  const [totalDetected, setTotalDetected] = useState<number>(0);
+  const [activeTracks, setActiveTracks] = useState<number>(0);
+  const [platesRead, setPlatesRead] = useState<number>(0);
+  const [flaggedViolations, setFlaggedViolations] = useState<number>(0);
 
   // Live Telemetry
-  const [fps, setFps] = useState<number>(30.0);
+  const [fps, setFps] = useState<number>(0.0);
   const [ratgMode, setRatgMode] = useState<"PRIMARY" | "PROPAGATE">("PRIMARY");
-  const [riskScore, setRiskScore] = useState<number>(0.28);
+  const [riskScore, setRiskScore] = useState<number>(0.0);
+  const [signalMode, setSignalMode] = useState<"AUTO" | "RED" | "GREEN">("AUTO");
+  const [signalState, setSignalState] = useState<"RED" | "GREEN">("GREEN");
   const [violationAlert, setViolationAlert] = useState<string | null>(null);
+  const keySeqRef = useRef<number>(1);
 
   // Logs & Tables
   const [logs, setLogs] = useState<LogEntry[]>([
@@ -105,7 +108,7 @@ export default function DashboardPage() {
         const data = await res.json();
         const normalized = (data || []).map((j: any, idx: number) => ({
           ...j,
-          id: String(j.id || j.job_id || `job-${idx}-${Math.random()}`),
+          id: String(j.id || j.job_id || `job-${idx}`),
         }));
         setRecentUploads(normalized);
       }
@@ -114,8 +117,33 @@ export default function DashboardPage() {
     }
   };
 
+  const handleCycleSignal = async () => {
+    const nextMode = signalMode === "AUTO" ? "RED" : signalMode === "RED" ? "GREEN" : "AUTO";
+    try {
+      const res = await fetch("/api/signal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: nextMode }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.mode) setSignalMode(data.mode);
+        if (data.state) setSignalState(data.state);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     fetchRecentUploads();
+    fetch("/api/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s) => {
+        if (s?.signal_mode) setSignalMode(s.signal_mode);
+        if (s?.signal_state) setSignalState(s.signal_state);
+      })
+      .catch(() => {});
     const interval = setInterval(fetchRecentUploads, 5000);
     return () => clearInterval(interval);
   }, []);
@@ -172,9 +200,10 @@ export default function DashboardPage() {
               }
 
               // Prepend to table
+              const seqId = keySeqRef.current++;
               setTableRows(prev => [
                 {
-                  id: `${Date.now()}-${Math.random()}-${v.track_id}`,
+                  id: `${Date.now()}-${seqId}-${v.track_id}`,
                   plate_number: v.plate_number || "UNKNOWN",
                   vehicle_class: v.vehicle_class,
                   confidence: Math.round(v.confidence * 100),
@@ -189,7 +218,7 @@ export default function DashboardPage() {
               const newLogs: LogEntry[] = [];
               if (data.ratg_mode === "PRIMARY") {
                 newLogs.push({
-                  id: `${Date.now()}-${Math.random()}-yolo-${v.track_id}`,
+                  id: `${Date.now()}-${seqId}-yolo-${v.track_id}`,
                   time: nowTime,
                   source: "YOLOv8",
                   message: `Detected ${v.vehicle_class} (Conf: ${v.confidence})`
@@ -197,7 +226,7 @@ export default function DashboardPage() {
               }
               if (v.plate_number && v.plate_number !== "UNKNOWN") {
                 newLogs.push({
-                  id: `${Date.now()}-${Math.random()}-ocr-${v.track_id}`,
+                  id: `${Date.now()}-${seqId}-ocr-${v.track_id}`,
                   time: nowTime,
                   source: "EasyOCR",
                   message: `Plate Read: ${v.plate_number} ${v.plate_locked ? "[LOCKED]" : ""}`
@@ -329,9 +358,22 @@ export default function DashboardPage() {
                     LIVE CAMERA FEED // {cameras[activeCamIndex].id}
                   </span>
                 </div>
-                <span className="text-xs font-mono text-slate-400">
-                  {cameras[activeCamIndex].name}
-                </span>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={handleCycleSignal}
+                    className={`px-2.5 py-1 rounded text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
+                      signalState === "RED"
+                        ? "bg-rose-500/20 text-rose-300 border-rose-500/40"
+                        : "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
+                    }`}
+                    title="Click to cycle traffic signal override (AUTO / RED / GREEN)"
+                  >
+                    SIGNAL: {signalState} ({signalMode})
+                  </button>
+                  <span className="text-xs font-mono text-slate-400">
+                    {cameras[activeCamIndex].name}
+                  </span>
+                </div>
               </div>
 
               {/* Video Player Container */}

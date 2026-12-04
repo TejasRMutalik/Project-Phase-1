@@ -28,7 +28,6 @@ echo ========================================================
 echo   All services launched!
 echo   - Frontend:  http://localhost:3000
 echo   - Backend:   http://localhost:8000
-echo   - Legacy UI: http://localhost:8000/dashboard.html
 echo ========================================================
 echo (Both servers are running in separate windows. Close their windows to stop them.)
 pause >nul
