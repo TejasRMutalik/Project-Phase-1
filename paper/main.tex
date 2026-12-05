@@ -18,13 +18,14 @@
 \title{RATG-OC: Risk-Adaptive Temporal Gating and Track-Level OCR Consensus for Efficient Traffic Surveillance}
 
 \author{
-\centering
-\setlength{\tabcolsep}{7pt}
+\begin{tabular}{c}
+\setlength{\tabcolsep}{7pt}%
 \begin{tabular}{c|c|c|c}
 \normalsize\textbf{Chandwale Zarkaan} & \normalsize\textbf{Tejas R Mutalik} & \normalsize\textbf{Umar Munshi} & \normalsize\textbf{Dr.\ Karthik P} \\
 \scriptsize zarkaan.sabir@gmail.com & \scriptsize tejasmutalik@gmail.com & \scriptsize umarmunshi25@gmail.com & \scriptsize Karthik.ece@cambridge.edu.in
 \end{tabular}\\[6pt]
 \small\textit{Department of Information Science and Engineering, Cambridge Institute of Technology, Bengaluru, India}
+\end{tabular}
 }
 
 \maketitle
@@ -267,8 +268,9 @@ Table~\ref{tab:hyperparams} lists the exact deployed RATG-OC controller and cons
 \caption{Deployed RATG-OC Controller and Consensus Parameters}
 \label{tab:hyperparams}
 \centering
-\small
-\begin{tabular}{lll}
+\setlength{\tabcolsep}{4pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lll@{}}
 \toprule
 \textbf{Symbol} & \textbf{Parameter Description} & \textbf{Value} \\
 \midrule
@@ -279,7 +281,8 @@ $K_{\max}$ & Maximum detector-skip ceiling & $4$ frames \\
 $\tau_L,\ \tau_C,\ m$ & Blur, lock weight, \& margin & $100.0,\ 2.0,\ 0.5$ \\
 $\alpha,\ \lambda,\ B$ & Vote exponent, syntax, cache & $1.0,\ 0.5,\ 10$ \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table}
 
 % ============================================================
