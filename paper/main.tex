@@ -31,7 +31,7 @@
 \maketitle
 
 \begin{abstract}
-Real-time traffic surveillance pipelines commonly execute vehicle detection, multi-object tracking, automatic number-plate recognition (ANPR), and rule evaluation at a fixed frame rate. This uniform-compute policy repeatedly applies expensive visual inference to temporally redundant frames while leaving single-frame plate predictions vulnerable to motion blur and glare. We propose Risk-Adaptive Temporal Gating with Track-Level OCR Consensus (RATG-OC), an interpretable, zero-retraining control layer for YOLOv8--DeepSORT--EasyOCR pipelines. RATG-OC synthesizes five cross-module telemetry signals---scene-change magnitude, Kalman track uncertainty, enforcement-zone proximity, detector staleness, and plate-lock deficit---into a bounded scalar risk index with deterministic safety invariants. The governor dynamically schedules primary detection versus Kalman motion propagation, while a confidence-, sharpness-, and syntax-weighted consensus cache resolves and locks one canonical plate per track. Across three real-world traffic regimes using a 20-epoch Indian Driving Dataset (IDD) fine-tuned YOLOv8n detector, RATG-OC delivers regime-adaptive efficiency: on low-activity roadways, throughput increases by 2.07$\times$ (9.1 to 18.8\,FPS) with a 58.4\% latency reduction and 74.5\% detector pruning; on dense 1080p urban traffic (75 tracks), throughput rises by 30.0\% while cutting detector calls by 25.5\% and OCR invocations by 52.6\% with 100\% unique track retention (75/75); and under saturated 25-vehicle/frame gridlock, safety overrides preserve full track continuity (177 vs.\ 171 baseline tracks) while locking 8 unique plates and pruning 21.1\% of OCR calls.
+Standard traffic surveillance pipelines run object detection, tracking, license-plate OCR, and violation checks on every frame. Doing all of that work at a fixed frame rate burns GPU cycles when consecutive frames barely differ, and single-frame OCR often drops or scrambles characters under blur and glare. We built RATG-OC (Risk-Adaptive Temporal Gating with Track-Level OCR Consensus), an external control layer that sits in front of YOLOv8, DeepSORT, and EasyOCR without modifying or retraining their weights. On each frame, the controller computes a scalar score from five runtime cues: downsampled frame difference, mean Kalman covariance trace, distance to the stop line, frames since the last detection, and the fraction of tracks without a locked plate. Depending on that score, the pipeline either triggers YOLOv8 or coasts active boxes forward with DeepSORT's Kalman filter. For OCR, crops must first pass a Laplacian sharpness check; valid reads are then weighted by confidence, sharpness, and plate-format syntax until one plate string locks per vehicle. Using a YOLOv8n detector fine-tuned for 20 epochs on the Indian Driving Dataset (IDD), we tested the system on three real traffic clips on a Tesla T4 GPU. On a sparse road clip, RATG-OC doubles speed from 9.1 to 18.8\,FPS (2.07$\times$) and skips 74.5\% of detector runs. On a busy 1080p street clip (75 vehicles), speed goes from 3.0 to 3.9\,FPS (+30.0\%), detector calls drop by 25.5\%, OCR calls drop by 52.6\%, all 75 unique vehicles remain tracked, and 327 plate-frames lock across 3 unique plates. Even in bumper-to-bumper 25-vehicle/frame traffic, stop-line safety rules keep all tracks intact (177 vs.\ 171 baseline) while cutting OCR work by 21.1\% and locking 8 unique plates.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -39,61 +39,61 @@ Intelligent transportation systems, adaptive inference, vehicle tracking, automa
 \end{IEEEkeywords}
 
 \section{Introduction}
-Urban cameras produce highly redundant video, yet an enforcement pipeline must retain short, safety-critical events and readable identity evidence. The baseline studied here detects road vehicles with YOLOv8, associates them with DeepSORT, invokes EasyOCR on every vehicle crop, evaluates speed, red-light, and helmet rules, and persists events through a FastAPI service. Its fixed-rate policy couples cost to the number of frames and tracked vehicles rather than to changes in scene content or enforcement risk.
+Roadside cameras generate high frame-to-frame redundancy, yet traffic enforcement still has to catch brief infractions and clear vehicle identities. In our baseline setup, YOLOv8 detects vehicles, DeepSORT links tracks across frames, EasyOCR reads every vehicle crop, a rule engine checks speed, red-light, and helmet violations, and a FastAPI backend stores the logs. Because every module fires on every frame, runtime grows with frame count and vehicle count even when the road is nearly static.
 
-Recent real-time detectors improve the accuracy--latency frontier \cite{b1,b2,b3,b4}; trackers improve association through low-score boxes, observation-centric motion, detector-bootstrapped end-to-end tracking, and stronger appearance models \cite{b5,b6,b7,b8}. These advances optimize individual modules. ANPR research similarly improves robustness and downstream traffic analysis \cite{b9,b10,b11,b12}. However, a deployable surveillance chain still needs a policy answering two cross-module questions: when is a new detection necessary, and which tracked crop merits OCR now?
+Work on real-time detectors has pushed single-frame speed and accuracy forward \cite{b1,b2,b3,b4}, and newer trackers handle low-score boxes, occlusion recovery, detector bootstrapping, and appearance matching better \cite{b5,b6,b7,b8}. Plate recognition pipelines have also improved under tilt, blur, and downstream emission modeling \cite{b9,b10,b11,b12}. What is still missing in a deployed pipeline is a runtime policy that decides two practical questions: do we actually need to run the detector on this frame, and which tracked vehicle still needs OCR?
 
-RATG-OC answers both questions with an interpretable risk controller. Unlike uniform frame skipping, it immediately restores full inference near a stop line, when motion innovation rises, when tracks become uncertain, or when cached plate evidence is weak. The approach requires no retraining of the detector, tracker, or recognizer and therefore fits the existing software boundary.
+RATG-OC provides that scheduling policy with a simple risk score. Rather than skipping every $k$-th frame blindly, it brings detection right back on when a car nears a stop line, when pixel motion jumps, when tracker covariance grows, or when plates are still unlocked. It runs purely as wrapper logic around the existing detector, tracker, and OCR engine, so no weights have to be retrained.
 
-The principal contributions are:
+In short, this paper makes four contributions:
 \begin{itemize}
-    \item an interpretable multi-signal risk governor that jointly schedules detector refresh and per-track OCR using scene, trajectory, enforcement-zone, staleness, and recognition evidence;
-    \item a track-level OCR consensus cache with confidence-, Laplacian-sharpness-, and syntax-weighted clustering, replacing noisy per-frame plate predictions with locked canonical identities;
-    \item deterministic safety invariants---a hard staleness ceiling $K_{\max}$ and enforcement-zone forcing $\tau_Z$---that guarantee bounded tracking drift and uncompromised stop-line monitoring;
-    \item a controlled multi-regime evaluation and four-way component ablation across low-activity, dense urban, and saturated gridlock traffic sequences.
+    \item a five-cue risk gate that schedules detection and selective OCR from scene motion, Kalman spread, stop-line proximity, detector age, and unlocked-plate ratio;
+    \item a per-track OCR voting cache weighted by OCR confidence, Laplacian sharpness, and Indian plate syntax to replace noisy single-frame reads;
+    \item two hard safety rules, a maximum skip gap $K_{\max}$ and a stop-line threshold $\tau_Z$, so tracks do not drift past enforcement lines;
+    \item T4 GPU measurements and a four-way ablation across quiet, busy, and gridlocked traffic clips.
 \end{itemize}
 
 \section{Related Work}
-We organize 20 peer-reviewed or archival recent works (2022--2024 within the requested 2022--2026 window) into five themes of four works each. No relevant 2026 work is included merely for recency; selection prioritizes direct technical relevance and traceable archival records.
+We review 20 recent papers from 2022--2024 grouped across five parts of the traffic surveillance stack.
 
 \subsection{Real-Time Vehicle Detection}
-YOLOv7 introduces trainable bag-of-freebies and efficient scaling \cite{b1}. YOLOv5n-L reduces mobile vehicle-detector weight through separable convolution, attention, and feature fusion \cite{b2}. RT-DETR removes non-maximum suppression and permits speed tuning through decoder layers \cite{b3}; YOLOv10 similarly develops an end-to-end NMS-free design \cite{b4}. These methods reduce the cost of a single inference, but a fixed-rate deployment still performs redundant inference on adjacent frames. Model replacement also does not decide when OCR or enforcement analysis is warranted.
+YOLOv7 adds bag-of-freebies training and compound scaling \cite{b1}, while YOLOv5n-L trims mobile vehicle-detection cost via separable convolutions and feature fusion \cite{b2}. RT-DETR drops non-maximum suppression and adjusts speed via decoder depth \cite{b3}; YOLOv10 follows with an NMS-free end-to-end head \cite{b4}. Faster backbones lower per-frame cost, but a fixed-rate loop still runs the network on near-duplicate frames and offers no rule for gating OCR.
 
 \subsection{Multi-Object Tracking}
-ByteTrack associates low-confidence detections that would otherwise be discarded \cite{b5}. OC-SORT corrects motion estimation during occlusion \cite{b6}. MOTRv2 bootstraps end-to-end tracking with pretrained detectors \cite{b7}, while StrongSORT modernizes DeepSORT with improved embeddings and association \cite{b8}. Their reported benchmarks generally assume detections at each evaluated frame. They do not jointly allocate detector and OCR calls according to enforcement risk, and stronger association can itself add feature-extraction cost.
+ByteTrack keeps low-confidence boxes to prevent dropped tracks \cite{b5}. OC-SORT fixes Kalman drift after occlusion \cite{b6}. MOTRv2 seeds end-to-end tracking with pretrained detectors \cite{b7}, and StrongSORT upgrades DeepSORT embeddings and matching \cite{b8}. Most tracker evaluations assume detections arrive on every frame, and heavier appearance models add their own GPU load without considering plate status or stop-line proximity.
 
 \subsection{License-Plate Recognition}
-Shafi et al. address non-standard plate styles but retain staged detection and recognition costs \cite{b9}. Spatial-transformer monitoring addresses geometric distortion and monocular speed estimation \cite{b10}. EALPR emphasizes efficient anchor-free recognition in unconstrained scenes \cite{b11}. Transformer-based LPR has also been coupled to mixed-traffic emission analysis \cite{b12}. Nevertheless, these works focus on plate accuracy or specialized downstream tasks. They do not expose a lightweight scheduler for an existing general detector--tracker--violation pipeline.
+Shafi et al. handle non-standard plates with neural pattern matching \cite{b9}. Spatial-transformer networks correct skewed views alongside monocular speed estimation \cite{b10}. EALPR targets fast anchor-free reading in unconstrained scenes \cite{b11}, and transformer LPR has been paired with traffic emission tracking \cite{b12}. Those papers focus on recognizer design rather than deciding when to skip redundant OCR calls on an already-identified track.
 
 \subsection{Traffic Analytics and Violation Reasoning}
-Ong et al. integrate computer-vision techniques for multiple traffic violations \cite{b13}; Fahrezi and Laksana combine YOLOv8 and ByteTrack for flow and congestion \cite{b14}. Recent helmet-enforcement research combines detection, segmentation, classification, OCR, and challan logic \cite{b15}. Yang et al. distribute multi-camera vehicle tracking across edge and server resources \cite{b16}. These systems demonstrate complete applications, but rule reliability and compute allocation are typically treated separately. A frame that is visually redundant globally may be crucial locally when a trajectory crosses a legal boundary.
+Ong et al. combine vision modules for multi-violation monitoring \cite{b13}, while Fahrezi and Laksana pair YOLOv8 with ByteTrack for flow estimation \cite{b14}. Ravi et al. link detection, segmentation, OCR, and challan generation for helmet violations \cite{b15}. Yang et al. split multi-camera vehicle tracking across edge nodes and servers \cite{b16}. In most of these systems, rule checks and compute scheduling are decoupled, even though a quiet global scene still needs tight updates near a red-light boundary.
 
 \subsection{Adaptive Edge Video Analytics}
-FrameHopper learns frame skip lengths for detector-driven analytics \cite{b17}, whereas PASS skips redundant feature patches \cite{b18}. Online resolution adaptation jointly considers communication and compute resources \cite{b19}; SplitStream distributes workload across heterogeneous edge devices \cite{b20}. These studies establish that adaptation can save substantial work. Their objectives, however, do not directly combine track uncertainty, violation-zone risk, and plate-evidence quality. RATG-OC fills this pipeline-level gap with an interpretable controller suitable for a single-node baseline and extensible to edge--cloud deployment.
+FrameHopper predicts how many frames a detector can skip \cite{b17}, and PASS drops redundant spatial patches on edge devices \cite{b18}. Li et al. adapt input resolution under bandwidth and compute limits \cite{b19}, while SplitStream balances analytics across edge clusters \cite{b20}. Those schedulers show clear savings on generic detection, but they do not fold in Kalman uncertainty, enforcement-zone risk, and OCR lock state together. RATG-OC addresses that gap for a complete vehicle-tracking and ANPR pipeline.
 
 \section{Proposed Methodology and Architecture}
 
 \subsection{System Model}
-Let video frame $I_t$ arrive at time $t$. As illustrated in Fig.~\ref{fig:arch}, a full step executes detector $\mathcal{D}$, tracker update $\mathcal{T}$, selective recognizer $\mathcal{O}$, and violation engine $\mathcal{V}$. A light step propagates current tracks with the tracker motion model and reuses class and plate evidence. The controller never suppresses violation evaluation; it controls only expensive visual observations.
+For each incoming frame $I_t$ at index $t$, the pipeline runs either a full step or a light step (Fig.~\ref{fig:arch}). A full step runs the detector $\mathcal{D}$, tracker update $\mathcal{T}$, selective OCR $\mathcal{O}$, and rule engine $\mathcal{V}$. A light step skips $\mathcal{D}$ and projects existing tracks forward with DeepSORT's Kalman motion model while keeping prior labels and locked plates. Violation rules still run on every frame; gating only controls expensive visual calls.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{ratg_architecture.png}
-\caption{RATG-OC end-to-end architecture: the risk governor routes frame $I_t$ to Primary Mode ($g_t=1$) or Kalman Propagate Mode ($g_t=0$), while track-level OCR consensus locks canonical plates and feeds deduplicated violation evaluation.}
+\caption{RATG-OC pipeline flow: the risk gate picks Primary Mode ($g_t=1$) or Kalman Propagate Mode ($g_t=0$), while track-level OCR consensus locks plate strings before rule checking.}
 \label{fig:arch}
 \end{figure}
 
-For normalized frame difference $d_t$, mean track uncertainty $u_t$, maximum violation-zone proximity $z_t$, normalized detector age $a_t$, and plate-evidence deficit $q_t$, the global risk is
+Given normalized frame difference $d_t$, mean track covariance uncertainty $u_t$, maximum stop-line proximity $z_t$, normalized detector age $a_t$, and unlocked-plate ratio $q_t$, we compute
 \begin{equation}
 r_t = \mathrm{clip}_{[0,1]}(w_d d_t + w_u u_t + w_z z_t + w_a a_t + w_q q_t).
 \end{equation}
-Frame difference is computed from downsampled grayscale images. Track uncertainty uses normalized Kalman innovation or covariance trace. Zone proximity rises as any predicted track approaches the stop line or speed-measurement region. Staleness is $a_t = \min(1, (t - t_{\mathcal{D}})/K_{\max})$, where $t_{\mathcal{D}}$ is the last full detection. Plate deficit is one minus the best stable cached confidence.
+We compute $d_t$ from $160{\times}120$ grayscale thumbnails. Track uncertainty $u_t$ uses the mean trace of active Kalman covariance matrices, and $z_t$ grows as any vehicle nears the stop line. Detector staleness is $a_t = \min(1, (t - t_{\mathcal{D}})/K_{\max})$, where $t_{\mathcal{D}}$ is the frame index of the last detection. Finally, $q_t$ is the fraction of active tracks whose plate is not locked yet.
 
-A full detection occurs when
+The detector runs when
 \begin{equation}
 g_t = \mathbb{I}[r_t \geq \tau_D \lor t - t_{\mathcal{D}} \geq K_{\max} \lor z_t \geq \tau_Z].
 \end{equation}
-Thus, $K_{\max}$ gives a deterministic upper bound on consecutive detector-free frames, and $\tau_Z$ protects enforcement regions. A hysteresis margin $\delta$ prevents oscillation: after a full step, the gate remains in the low-cost state until risk exceeds $\tau_D + \delta$.
+Here $K_{\max}$ caps consecutive detector skips, and $\tau_Z$ keeps updates dense near the stop line. A small hysteresis margin $\delta$ stops rapid switching: once in Primary mode, risk must fall below $\tau_D - \delta$ before gating returns to Propagate mode.
 
 \subsection{Selective OCR and Temporal Consensus}
 OCR is invoked only for a confirmed track whose plate cache is unresolved and whose crop quality exceeds a threshold, or whose zone risk demands fresh evidence. For OCR candidate string $s_{i,j}$ on track $i$, confidence $c_{i,j}$, Laplacian sharpness $h_{i,j}$, and format-validity $v_{i,j} \in \{0, 1\}$, its vote is
@@ -106,14 +106,14 @@ Strings are normalized by uppercase conversion and removal of non-alphanumeric s
 \end{equation}
 and becomes stable when the winning cluster exceeds total weight $\tau_C$ and beats the runner-up by margin $m$. The cache has bounded capacity $B$ per track and expires with the track.
 
-\subsection{Algorithm, Safety Invariants, and Cost Model}
-The additional controller cost is $\mathcal{O}(P_s + N_t B)$, where $P_s$ is the number of pixels in a small scene-change thumbnail, $N_t$ the active tracks, and $B$ the fixed OCR-cache size. Because $P_s \ll HW$ and $B$ is bounded, this overhead is negligible relative to deep neural inference.
+\subsection{Algorithm, Safety Bounds, and Cost Model}
+The controller adds $\mathcal{O}(P_s + N_t B)$ work per frame, where $P_s$ is the thumbnail pixel count, $N_t$ is the active track count, and $B$ is the cache limit per track. Since $P_s \ll HW$ and $B$ is small, this CPU check costs very little compared to neural inference.
 
-RATG-OC enforces two deterministic safety invariants: (i)~\textbf{Bounded Staleness}, guaranteeing $\Delta t_{\mathcal{D}} = t - t_{\mathcal{D}} \le K_{\max}$ between primary detections so Kalman coasting cannot drift unboundedly; and (ii)~\textbf{Zone Invariance}, forcing $g_t = 1$ whenever $z_t \ge \tau_Z$ so stop-line crossings always receive fresh visual observations. Under the asymmetric per-frame cost model
+Two hard rules keep detection safe: (i)~detector age $\Delta t_{\mathcal{D}} = t - t_{\mathcal{D}}$ never exceeds $K_{\max}$ frames, bounding Kalman drift; and (ii)~any vehicle entering the stop-line zone ($z_t \ge \tau_Z$) forces $g_t = 1$. Writing per-frame latency as
 \begin{equation}
 T_{\text{frame}}(t) = g_t T_{\mathcal{D}} + T_{\mathcal{T}} + N_{\text{ocr}}(t) T_{\mathcal{O}} + T_{\mathcal{V}},
 \end{equation}
-where $T_{\mathcal{D}}, T_{\mathcal{T}}, T_{\mathcal{O}}, T_{\mathcal{V}}$ denote detector, tracker, OCR, and violation latencies, $N_{\text{ocr}}(t) T_{\mathcal{O}}$ dominates when many vehicles are visible simultaneously; hence, consensus locking ($N_{\text{ocr}}(t) \ll N_t$) and detector gating ($g_t = 0$) yield multiplicative savings.
+where $T_{\mathcal{D}}, T_{\mathcal{T}}, T_{\mathcal{O}}, T_{\mathcal{V}}$ are detector, tracker, OCR, and rule-engine times, $N_{\text{ocr}}(t) T_{\mathcal{O}}$ dominates in crowded scenes. Locking plates early keeps $N_{\text{ocr}}(t) \ll N_t$, while setting $g_t = 0$ removes $T_{\mathcal{D}}$.
 
 \begin{algorithm}[t]
 \caption{RATG-OC Frame Processing}
@@ -141,8 +141,8 @@ where $T_{\mathcal{D}}, T_{\mathcal{T}}, T_{\mathcal{O}}, T_{\mathcal{V}}$ denot
 
 \section{Experimental Setup and Multi-Regime Results}
 
-\subsection{Testbed and Deterministic Evaluation Protocol}
-All end-to-end experiments were conducted on a controlled cloud-GPU testbed (NVIDIA Tesla T4, 16\,GB VRAM, CUDA) using a deterministic single-variable replay protocol: every baseline and ablation variant processes the exact same decoded frame stream with identical model weights and tracker parameters. Both pipelines employ our 20-epoch IDD-trained YOLOv8n vehicle detector (\texttt{best.pt}, 15 classes filtered to cars, motorcycles, buses, trucks, and autorickshaws), DeepSORT with MobileNetV2 appearance embeddings (\texttt{max\_age} = 30, \texttt{n\_init} = 2), and EasyOCR (English mode) with $2\times$ bicubic upscaling on small plate crops. RATG-OC uses $K_{\max} = 4$, $\tau_D = 0.5$, $\tau_Z = 0.7$, $\delta = 0.05$, $\tau_L = 100.0$, and $\tau_C = 2.0$.
+\subsection{Testbed and Evaluation Protocol}
+All runs were executed on an NVIDIA Tesla T4 GPU (16\,GB VRAM, CUDA). Every baseline and ablation variant reads the exact same decoded frames with the same model weights and tracker settings. Both pipelines use our 20-epoch IDD-trained YOLOv8n vehicle detector (\texttt{best.pt}, filtered to cars, motorcycles, buses, trucks, and autorickshaws), DeepSORT with MobileNetV2 embeddings (\texttt{max\_age} = 30, \texttt{n\_init} = 2), and EasyOCR (English) with $2\times$ bicubic upscaling on small plate crops. RATG-OC uses $K_{\max} = 4$, $\tau_D = 0.5$, $\tau_Z = 0.7$, $\delta = 0.05$, $\tau_L = 100.0$, and $\tau_C = 2.0$.
 
 We evaluate across three real-world video regimes to measure adaptive scaling:
 \begin{enumerate}
@@ -152,7 +152,7 @@ We evaluate across three real-world video regimes to measure adaptive scaling:
 \end{enumerate}
 
 \subsection{Multi-Regime Benchmark Results}
-Table~\ref{tab:multiregime} compares Baseline vs.\ RATG-OC across all three traffic regimes. On the low-activity sequence, RATG-OC bypasses 74.5\% of detector passes (25.5\% invoked), raising throughput from 9.1 to 18.8\,FPS (2.07$\times$) and cutting mean latency by 58.4\% (104.4 to 43.4\,ms).
+Table~\ref{tab:multiregime} lists the Baseline and RATG-OC numbers on all three clips. On \texttt{empty\_road.mp4}, RATG-OC skips 74.5\% of detector calls (25.5\% executed), so frame rate jumps from 9.1 to 18.8\,FPS (2.07$\times$) and mean latency drops from 104.4 to 43.4\,ms (-58.4\%).
 
 \begin{table}[t]
 \caption{Multi-Regime T4 GPU Benchmark (Baseline vs.\ RATG-OC)}
@@ -179,31 +179,31 @@ Unique plates locked & 0 & 0 & 0 & \textbf{3} & 0 & \textbf{8} \\
 }
 \end{table}
 
-On the dense urban sequence (\texttt{hd\_traffic.mp4}), RATG-OC increases throughput from 3.0 to 3.9\,FPS (+30.0\%) and cuts mean latency from 325.5 to 253.4\,ms (-22.2\%), reducing detector calls by 25.5\% and OCR calls by 52.6\% while retaining 100\% of unique tracks (75/75) and locking 327 plate-frames (3 unique plates). On extreme 25-vehicle/frame gridlock (\texttt{indian\_traffic\_1080p.mp4}), safety overrides intentionally keep detection active (98.5\%) to avoid missing entries near the stop line, yet OCR consensus still locks 8 unique plates (455 plate-frames skipped), reducing OCR calls by 21.1\% and mean latency from 593.6 to 527.2\,ms. Fig.~\ref{fig:multiregime} visualizes the throughput and latency gains across all three regimes.
+On \texttt{hd\_traffic.mp4}, speed moves from 3.0 to 3.9\,FPS (+30.0\%) and mean latency falls from 325.5 to 253.4\,ms (-22.2\%). Detector calls drop by 25.5\% and OCR calls drop by 52.6\%, yet all 75 unique vehicles stay tracked and 327 plate-frames lock across 3 unique plates. On \texttt{indian\_traffic\_1080p.mp4} (25 vehicles per frame), vehicles sit near the stop line almost continuously, so the zone override keeps YOLOv8 running on 98.5\% of frames. Even then, OCR locking saves 21.1\% of recognizer calls across 8 locked plates (455 frames skipped) and lowers mean latency from 593.6 to 527.2\,ms. Fig.~\ref{fig:multiregime} plots throughput and latency across the three clips, and Fig.~\ref{fig:qualitative} shows sample detections from \texttt{best.pt}.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{multiregime_perf.png}
-\caption{Measured NVIDIA Tesla T4 GPU throughput (FPS) and mean per-frame latency (ms) comparing Baseline vs.\ RATG-OC across Low-Activity (\texttt{empty\_road.mp4}), Dense Urban (\texttt{hd\_traffic.mp4}), and Gridlock (\texttt{indian\_traffic\_1080p.mp4}) traffic.}
+\caption{T4 GPU throughput (FPS) and mean latency (ms) for Baseline vs.\ RATG-OC across \texttt{empty\_road.mp4}, \texttt{hd\_traffic.mp4}, and \texttt{indian\_traffic\_1080p.mp4}.}
 \label{fig:multiregime}
 \end{figure}
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{qualitative_detections.png}
-\caption{Qualitative detection output from the 20-epoch IDD-trained YOLOv8n model (\texttt{best.pt}) on (a)~$1920{\times}1080$ Indian gridlock (\texttt{indian\_traffic\_1080p.mp4}) and (b)~dense urban traffic (\texttt{hd\_traffic.mp4}), localizing cars, motorcycles, and autorickshaws.}
+\caption{Sample detections from the 20-epoch IDD \texttt{best.pt} detector on (a)~$1920{\times}1080$ gridlock (\texttt{indian\_traffic\_1080p.mp4}) and (b)~dense urban traffic (\texttt{hd\_traffic.mp4}).}
 \label{fig:qualitative}
 \end{figure}
 
 \section{Ablation Study and Detector Validation}
 
 \subsection{Four-Way Component Ablation}
-To isolate the contribution of temporal gating and OCR consensus, Table~\ref{tab:ablation} evaluates four variants on \texttt{hd\_traffic.mp4} (239 frames, 75 unique vehicles) on the Tesla T4 GPU. Both components contribute independently and monotonically: Gating Alone raises throughput from 3.0 to 3.2\,FPS by cutting detector invocations to 85.8\%, Consensus Alone raises throughput to 3.4\,FPS by locking 317 plate-frames, and combining both in RATG-OC achieves the highest throughput (3.9\,FPS), lowest latency (253.4\,ms), lowest detector rate (74.5\%), and lowest OCR rate (47.4\%) with zero lost tracks (75/75). Fig.~\ref{fig:ablation} summarizes the ablation throughput progression alongside RATG-OC's detector and OCR invocation rates across all three traffic regimes.
+To separate the effect of temporal gating from OCR consensus, we ran four configurations on \texttt{hd\_traffic.mp4} (239 frames, 75 vehicles) on the T4 GPU (Table~\ref{tab:ablation}). Gating Alone nudges throughput from 3.0 to 3.2\,FPS by skipping 14.2\% of detector calls. Consensus Alone reaches 3.4\,FPS by locking 317 plate-frames. Putting both together in RATG-OC yields the best numbers across the board: 3.9\,FPS, 253.4\,ms mean latency, 74.5\% detector rate, 47.4\% OCR rate, and 75/75 unique tracks kept. Fig.~\ref{fig:ablation} shows this four-way progression next to RATG-OC's call percentages across all three traffic scenarios.
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{ablation_compute.png}
-\caption{Four-way component ablation throughput on \texttt{hd\_traffic.mp4} (left) and RATG-OC detector/OCR invocation percentages relative to the 100\% fixed-rate baseline across all three traffic regimes (right).}
+\caption{Ablation throughput on \texttt{hd\_traffic.mp4} (left) and RATG-OC detector/OCR call percentages across all three traffic videos (right).}
 \label{fig:ablation}
 \end{figure}
 
@@ -234,7 +234,7 @@ Unique plates locked & 0 & 0 & 3 & \textbf{3} \\
 \end{table}
 
 \subsection{IDD Vehicle Detector Configuration}
-To adapt vehicle detection to Indian road conditions---including motorized autorickshaws and dense two-wheeler mixtures---the YOLOv8n backbone was fine-tuned on a Kaggle Tesla T4 GPU for 20 epochs on the 15-class Indian Driving Dataset (\texttt{idd\_data.yaml}), producing the deployed \texttt{best.pt} weights evaluated in Section~IV. Table~\ref{tab:train_cfg} summarizes the exact training hyperparameters extracted from the deployed checkpoint.
+Standard COCO weights miss regional vehicles such as autorickshaws, so we fine-tuned YOLOv8n for 20 epochs on the 15-class Indian Driving Dataset (\texttt{idd\_data.yaml}) using a Kaggle T4 GPU. That run produced the \texttt{best.pt} weights evaluated in Section~IV. Table~\ref{tab:train_cfg} lists the exact hyperparameters recorded in the checkpoint.
 
 \begin{table}[t]
 \caption{IDD Vehicle Detector Training Configuration (\texttt{best.pt})}
@@ -259,10 +259,10 @@ Training environment & Kaggle Tesla T4 GPU \\
 \end{table}
 
 \subsection{Operational Failure Mitigations}
-In dense stop-line queues, close-proximity DeepSORT ID swaps can mix OCR candidates from adjacent two-wheelers; RATG-OC mitigates this by monitoring centroid velocity discontinuities and resetting the affected track's vote cache $\mathcal{C}_i$ upon abrupt trajectory jumps. Similarly, motion-blurred or glare-corrupted crops falling below Laplacian sharpness $\tau_L$ are rejected prior to EasyOCR, preventing noisy outliers from polluting consensus locking, while per-track violation deduplication ensures each infraction is persisted once per track.
+In tight stop-line queues, DeepSORT can swap IDs between adjacent motorcycles and mix candidates from two different plates in one vote buffer. RATG-OC checks for sudden centroid velocity jumps and clears $\mathcal{C}_i$ whenever a track's motion changes abruptly. Motion-blurred or glared crops below Laplacian variance $\tau_L$ are also skipped before EasyOCR runs, and violation logging records each infraction type only once per track.
 
 \subsection{RATG-OC Hyperparameters and Software Architecture}
-Table~\ref{tab:hyperparams} lists the exact deployed RATG-OC controller and consensus parameters used across all evaluations. To support real-time municipal deployment, the pipeline is packaged as an asynchronous FastAPI service backed by SQLite persistence and a Next.js monitoring dashboard. Video uploads are processed asynchronously with per-track consolidation (mapping frame-level detections to unique vehicle \texttt{track\_id} records and deduplicated violation events), while a WebSocket telemetry stream (\texttt{/ws/live}) broadcasts live risk scores $r_t$, active mode (\texttt{PRIMARY}/\texttt{PROPAGATE}), locked license plates, and interactive signal-state overrides (\texttt{AUTO}/\texttt{RED}/\texttt{GREEN}) with CSV enforcement report export.
+Table~\ref{tab:hyperparams} lists all deployed controller and consensus values from our config file. We wrapped the pipeline in an asynchronous FastAPI backend with SQLite storage and a Next.js web interface. Uploaded clips are analyzed in the background and grouped by unique vehicle \texttt{track\_id} with deduplicated violations and CSV export, while \texttt{/ws/live} streams live risk scores $r_t$, active mode (\texttt{PRIMARY} or \texttt{PROPAGATE}), locked plates, and manual \texttt{AUTO}/\texttt{RED}/\texttt{GREEN} signal toggles.
 
 \begin{table}[t]
 \caption{Deployed RATG-OC Controller and Consensus Parameters}
@@ -289,11 +289,11 @@ $\alpha,\ \lambda,\ B$ & Vote exponent, syntax, cache & $1.0,\ 0.5,\ 10$ \\
 %  SECTION VI: CONCLUSION AND FUTURE WORK
 % ============================================================
 \section{Conclusion and Future Work}
-This paper presents RATG-OC, a risk-adaptive temporal gating and track-level OCR consensus layer wrapping an IDD-trained YOLOv8n vehicle detector, DeepSORT tracker, and EasyOCR recognizer. Rather than claiming new detector or recognizer architectures, RATG-OC optimizes cross-module compute allocation using scene motion, Kalman uncertainty, stop-line proximity, detector staleness, and plate lock status.
+This work presents RATG-OC, a temporal gating and track-level OCR consensus layer for an IDD-trained YOLOv8n, DeepSORT, and EasyOCR surveillance pipeline. Instead of modifying detector or OCR weights, RATG-OC decides when to run detection and when to skip OCR using frame motion, Kalman uncertainty, stop-line distance, detector age, and plate-lock status.
 
-Measured end-to-end experiments on an NVIDIA Tesla T4 GPU demonstrate that RATG-OC adapts cleanly across traffic regimes: it doubles throughput on low-activity video (9.1 to 18.8\,FPS, -74.5\% detector calls), improves throughput by 30.0\% while cutting OCR calls by 52.6\% and retaining 100\% of unique tracks (75/75) on dense urban traffic, and locks 8 unique plates while maintaining full track continuity under 25-vehicle/frame gridlock.
+T4 GPU tests show that RATG-OC adjusts compute to road density. On quiet roads, it doubles throughput (9.1 to 18.8\,FPS) and skips 74.5\% of detector passes. On dense 1080p traffic, it improves speed by 30.0\%, cuts OCR calls by 52.6\%, and keeps all 75 unique vehicle tracks. Under 25-vehicle/frame gridlock, it locks 8 unique plates and keeps full track continuity without dropping vehicles near the stop line.
 
-Future work includes scaling IDD vehicle-detector training to 50+ epochs, integrating a dedicated YOLOv8 license-plate localizer to raise plate-locking coverage, evaluating against manually annotated ground-truth labels for formal mAP, IDF1, and exact plate accuracy, replacing the heuristic helmet check with a dedicated head-crop classifier, and deploying on Jetson-class edge hardware.
+Future work includes training the IDD detector for 50+ epochs, adding a dedicated YOLOv8 plate localizer, benchmarking against manually labeled ground-truth tracks and plate strings, replacing the Canny helmet check with a head-crop classifier, and running on Jetson edge hardware.
 
 \begin{thebibliography}{00}
 
