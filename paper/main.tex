@@ -70,7 +70,14 @@ FrameHopper learns frame skip lengths for detector-driven analytics \cite{b17}, 
 \section{Proposed Methodology and Architecture}
 
 \subsection{System Model}
-Let video frame $I_t$ arrive at time $t$. A full step executes detector $\mathcal{D}$, tracker update $\mathcal{T}$, selective recognizer $\mathcal{O}$, and violation engine $\mathcal{V}$. A light step propagates current tracks with the tracker motion model and reuses class and plate evidence. The controller never suppresses violation evaluation; it controls only expensive visual observations.
+Let video frame $I_t$ arrive at time $t$. As illustrated in Fig.~\ref{fig:arch}, a full step executes detector $\mathcal{D}$, tracker update $\mathcal{T}$, selective recognizer $\mathcal{O}$, and violation engine $\mathcal{V}$. A light step propagates current tracks with the tracker motion model and reuses class and plate evidence. The controller never suppresses violation evaluation; it controls only expensive visual observations.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{ratg_architecture.png}
+\caption{RATG-OC end-to-end architecture: the risk governor routes frame $I_t$ to Primary Mode ($g_t=1$) or Kalman Propagate Mode ($g_t=0$), while track-level OCR consensus locks canonical plates and feeds deduplicated violation evaluation.}
+\label{fig:arch}
+\end{figure}
 
 For normalized frame difference $d_t$, mean track uncertainty $u_t$, maximum violation-zone proximity $z_t$, normalized detector age $a_t$, and plate-evidence deficit $q_t$, the global risk is
 \begin{equation}
@@ -240,7 +247,8 @@ Training environment & Kaggle Tesla T4 GPU \\
 \end{tabular}
 \end{table}
 
-\FloatBarrier
+\subsection{Operational Failure Mitigations}
+In dense stop-line queues, close-proximity DeepSORT ID swaps can mix OCR candidates from adjacent two-wheelers; RATG-OC mitigates this by monitoring centroid velocity discontinuities and resetting the affected track's vote cache $\mathcal{C}_i$ upon abrupt trajectory jumps. Similarly, motion-blurred or glare-corrupted crops falling below Laplacian sharpness $\tau_L$ are rejected prior to EasyOCR, preventing noisy outliers from polluting consensus locking, while per-track violation deduplication ensures each infraction is persisted once per track.
 
 % ============================================================
 %  SECTION VI: CONCLUSION AND FUTURE WORK
