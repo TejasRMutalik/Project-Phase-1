@@ -10,6 +10,7 @@
 \usepackage{algorithm}
 \usepackage{booktabs}
 \usepackage{subcaption}
+\usepackage{placeins}
 \graphicspath{{figures/}}
 
 \begin{document}
@@ -255,7 +256,7 @@ Device & CUDA:0 (Tesla T4, 14\,912\,MiB) \\
 \end{tabular}
 \end{table}
 
-Fig.~\ref{fig:results} shows the consolidated training and validation loss curves alongside precision, recall, and mAP@0.5, which stabilizes at 89.6\% from Epoch~2 with no overfitting. Fig.~\ref{fig:pr_curve} presents the Precision--Recall (PR) curve enclosing mAP@0.5\,=\,89.6\%, and Fig.~\ref{fig:prf1} shows the Precision, Recall, and F1-score curves across confidence thresholds generated from the verification checkpoint, confirming balanced precision--recall operation at moderate confidence thresholds.
+Fig.~\ref{fig:results} shows the consolidated training and validation loss curves alongside precision, recall, and mAP@0.5, which stabilizes at 89.6\% from Epoch~2 with no overfitting.
 
 \begin{figure}[t]
 \centering
@@ -264,35 +265,7 @@ Fig.~\ref{fig:results} shows the consolidated training and validation loss curve
 \label{fig:results}
 \end{figure}
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=\columnwidth]{BoxPR_curve.png}
-\caption{Precision--Recall curve for the YOLOv8n verification run (area under curve corresponds to mAP@0.5\,=\,89.6\%).}
-\label{fig:pr_curve}
-\end{figure}
-
-\begin{figure}[t]
-\centering
-\begin{subfigure}[b]{0.49\columnwidth}
-  \includegraphics[width=\linewidth]{BoxP_curve.png}
-  \caption{Precision vs.\ confidence}
-  \label{fig:pcurve}
-\end{subfigure}
-\hfill
-\begin{subfigure}[b]{0.49\columnwidth}
-  \includegraphics[width=\linewidth]{BoxR_curve.png}
-  \caption{Recall vs.\ confidence}
-  \label{fig:rcurve}
-\end{subfigure}
-\vspace{4pt}
-\begin{subfigure}[b]{0.49\columnwidth}
-  \includegraphics[width=\linewidth]{BoxF1_curve.png}
-  \caption{F1-score vs.\ confidence}
-  \label{fig:f1curve}
-\end{subfigure}
-\caption{Per-class and mean precision (a), recall (b), and F1 score (c) curves versus confidence threshold, showing peak F1 at a moderate confidence threshold.}
-\label{fig:prf1}
-\end{figure}
+\FloatBarrier
 
 % ============================================================
 %  SECTION VI: CONCLUSION AND FUTURE WORK
