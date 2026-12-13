@@ -13,8 +13,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark h-full bg-[#07090e]">
-      <body className="font-sans h-full flex overflow-hidden antialiased text-slate-100 bg-[#07090e]">
+    <html lang="en" className="h-full bg-white">
+      <body className="font-sans h-full flex overflow-hidden antialiased text-slate-900 bg-white">
         <Sidebar />
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           {children}

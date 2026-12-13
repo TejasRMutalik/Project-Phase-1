@@ -163,7 +163,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[#07090e]">
+    <div className="flex-1 flex flex-col min-h-0 bg-white">
       <Header
         title="System Parameters & RATG-OC Governance"
         subtitle="Operational Pipeline Configuration"
@@ -172,27 +172,27 @@ export default function SettingsPage() {
       <div className="flex-1 p-5 overflow-y-auto space-y-6">
         <form onSubmit={handleSave} className="space-y-6 max-w-5xl">
           {/* RATG-OC Research Paper Parameters Panel */}
-          <div className="glass-panel rounded-xl p-5 border border-cyan-500/30 shadow-lg shadow-cyan-500/5">
-            <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
+          <div className="glass-panel rounded-xl p-5 border border-cyan-200 shadow-sm">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 mb-4">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-cyan-400" />
+                <Sparkles className="w-5 h-5 text-cyan-600" />
                 <div>
-                  <h3 className="text-sm font-mono font-bold text-white tracking-wider uppercase">
+                  <h3 className="text-sm font-mono font-bold text-slate-900 tracking-wider uppercase">
                     RATG-OC Scheduling & Consensus Governance (Paper Specification)
                   </h3>
-                  <p className="text-[11px] text-slate-400 font-sans mt-0.5">
+                  <p className="text-[11px] text-slate-500 font-sans mt-0.5">
                     Controls the supervisory risk governor ($r_t$) and track-level voting buffer ($C_i$).
                   </p>
                 </div>
               </div>
-              <span className="text-xs font-mono px-2.5 py-1 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-bold">
+              <span className="text-xs font-mono px-2.5 py-1 rounded bg-cyan-50 text-cyan-700 border border-cyan-200 font-bold">
                 Section III-A & III-B
               </span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
-                <label className="block text-[11px] font-mono text-slate-300 font-semibold mb-1.5 uppercase">
+                <label className="block text-[11px] font-mono text-slate-700 font-semibold mb-1.5 uppercase">
                   RATG Gating Mode
                 </label>
                 <select
@@ -203,7 +203,7 @@ export default function SettingsPage() {
                       ratg_oc: { ...config.ratg_oc, enabled: e.target.value === "true" },
                     })
                   }
-                  className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-cyan-300 font-semibold focus:outline-none focus:border-cyan-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-cyan-700 font-semibold focus:outline-none focus:border-cyan-600"
                 >
                   <option value="true">Enabled (Adaptive Mode)</option>
                   <option value="false">Disabled (Full Fixed-Rate Baseline)</option>
@@ -211,7 +211,7 @@ export default function SettingsPage() {
               </div>
 
               <div>
-                <label className="block text-[11px] font-mono text-slate-300 font-semibold mb-1.5 uppercase">
+                <label className="block text-[11px] font-mono text-slate-700 font-semibold mb-1.5 uppercase">
                   Risk Threshold (&tau;<sub>D</sub>)
                 </label>
                 <input
@@ -226,12 +226,12 @@ export default function SettingsPage() {
                       ratg_oc: { ...config.ratg_oc, tau_d: parseFloat(e.target.value) || 0.5 },
                     })
                   }
-                  className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-mono text-slate-300 font-semibold mb-1.5 uppercase">
+                <label className="block text-[11px] font-mono text-slate-700 font-semibold mb-1.5 uppercase">
                   Boundary Override (&tau;<sub>Z</sub>)
                 </label>
                 <input
@@ -246,12 +246,12 @@ export default function SettingsPage() {
                       ratg_oc: { ...config.ratg_oc, tau_z: parseFloat(e.target.value) || 0.7 },
                     })
                   }
-                  className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-mono text-slate-300 font-semibold mb-1.5 uppercase">
+                <label className="block text-[11px] font-mono text-slate-700 font-semibold mb-1.5 uppercase">
                   Max Propagate Frames (K<sub>max</sub>)
                 </label>
                 <input
@@ -265,12 +265,12 @@ export default function SettingsPage() {
                       ratg_oc: { ...config.ratg_oc, k_max: parseInt(e.target.value) || 4 },
                     })
                   }
-                  className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-mono text-slate-300 font-semibold mb-1.5 uppercase">
+                <label className="block text-[11px] font-mono text-slate-700 font-semibold mb-1.5 uppercase">
                   Laplacian Blur Gate (&tau;<sub>L</sub>)
                 </label>
                 <input
@@ -284,12 +284,12 @@ export default function SettingsPage() {
                       ratg_oc: { ...config.ratg_oc, tau_l: parseFloat(e.target.value) || 100.0 },
                     })
                   }
-                  className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-mono text-slate-300 font-semibold mb-1.5 uppercase">
+                <label className="block text-[11px] font-mono text-slate-700 font-semibold mb-1.5 uppercase">
                   Consensus Lock Weight (&tau;<sub>C</sub>)
                 </label>
                 <input
@@ -303,12 +303,12 @@ export default function SettingsPage() {
                       ratg_oc: { ...config.ratg_oc, tau_c: parseFloat(e.target.value) || 2.0 },
                     })
                   }
-                  className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-mono text-slate-300 font-semibold mb-1.5 uppercase">
+                <label className="block text-[11px] font-mono text-slate-700 font-semibold mb-1.5 uppercase">
                   Stability Margin (m)
                 </label>
                 <input
@@ -322,12 +322,12 @@ export default function SettingsPage() {
                       ratg_oc: { ...config.ratg_oc, stability_margin: parseFloat(e.target.value) || 0.5 },
                     })
                   }
-                  className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-mono text-slate-300 font-semibold mb-1.5 uppercase">
+                <label className="block text-[11px] font-mono text-slate-700 font-semibold mb-1.5 uppercase">
                   Voting Cache Size (B)
                 </label>
                 <input
@@ -341,7 +341,7 @@ export default function SettingsPage() {
                       ratg_oc: { ...config.ratg_oc, cache_limit: parseInt(e.target.value) || 10 },
                     })
                   }
-                  className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
                 />
               </div>
             </div>
@@ -350,17 +350,17 @@ export default function SettingsPage() {
           {/* Model Weights & Tracker Parameters */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {/* YOLOv8 Model Panel */}
-            <div className="glass-panel rounded-xl p-5 border border-white/10">
-              <div className="flex items-center gap-2 pb-3 border-b border-white/10 mb-4">
-                <Cpu className="w-4 h-4 text-cyan-400" />
-                <h3 className="text-xs font-mono font-bold text-white tracking-wider uppercase">
+            <div className="glass-panel rounded-xl p-5 border border-slate-200">
+              <div className="flex items-center gap-2 pb-3 border-b border-slate-200 mb-4">
+                <Cpu className="w-4 h-4 text-cyan-600" />
+                <h3 className="text-xs font-mono font-bold text-slate-900 tracking-wider uppercase">
                   YOLOv8 Detection Weights
                 </h3>
               </div>
 
               <div className="space-y-4">
                 <div>
-                  <label className="block text-[11px] font-mono text-slate-400 font-semibold mb-1.5">
+                  <label className="block text-[11px] font-mono text-slate-600 font-semibold mb-1.5">
                     Model Checkpoint Path
                   </label>
                   <input
@@ -372,13 +372,13 @@ export default function SettingsPage() {
                         model: { ...config.model, yolo_weights: e.target.value },
                       })
                     }
-                    className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-mono text-slate-400 font-semibold mb-1.5">
+                    <label className="block text-[11px] font-mono text-slate-600 font-semibold mb-1.5">
                       Confidence Threshold
                     </label>
                     <input
@@ -393,11 +393,11 @@ export default function SettingsPage() {
                           model: { ...config.model, confidence_threshold: parseFloat(e.target.value) || 0.25 },
                         })
                       }
-                      className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-mono text-slate-400 font-semibold mb-1.5">
+                    <label className="block text-[11px] font-mono text-slate-600 font-semibold mb-1.5">
                       IOU Threshold
                     </label>
                     <input
@@ -412,7 +412,7 @@ export default function SettingsPage() {
                           model: { ...config.model, iou_threshold: parseFloat(e.target.value) || 0.45 },
                         })
                       }
-                      className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
                     />
                   </div>
                 </div>
@@ -420,10 +420,10 @@ export default function SettingsPage() {
             </div>
 
             {/* DeepSORT Tracking Panel */}
-            <div className="glass-panel rounded-xl p-5 border border-white/10">
-              <div className="flex items-center gap-2 pb-3 border-b border-white/10 mb-4">
-                <Sliders className="w-4 h-4 text-purple-400" />
-                <h3 className="text-xs font-mono font-bold text-white tracking-wider uppercase">
+            <div className="glass-panel rounded-xl p-5 border border-slate-200">
+              <div className="flex items-center gap-2 pb-3 border-b border-slate-200 mb-4">
+                <Sliders className="w-4 h-4 text-purple-600" />
+                <h3 className="text-xs font-mono font-bold text-slate-900 tracking-wider uppercase">
                   DeepSORT Tracking Hyperparameters
                 </h3>
               </div>
@@ -431,7 +431,7 @@ export default function SettingsPage() {
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-mono text-slate-400 font-semibold mb-1.5">
+                    <label className="block text-[11px] font-mono text-slate-600 font-semibold mb-1.5">
                       Track Max Age (Frames)
                     </label>
                     <input
@@ -445,11 +445,11 @@ export default function SettingsPage() {
                           tracker: { ...config.tracker, max_age: parseInt(e.target.value) || 30 },
                         })
                       }
-                      className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-mono text-slate-400 font-semibold mb-1.5">
+                    <label className="block text-[11px] font-mono text-slate-600 font-semibold mb-1.5">
                       Track Confirm (N-Init)
                     </label>
                     <input
@@ -463,13 +463,13 @@ export default function SettingsPage() {
                           tracker: { ...config.tracker, n_init: parseInt(e.target.value) || 3 },
                         })
                       }
-                      className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                      className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-mono text-slate-400 font-semibold mb-1.5">
+                  <label className="block text-[11px] font-mono text-slate-600 font-semibold mb-1.5">
                     Speed Limit (km/h)
                   </label>
                   <input
@@ -484,7 +484,7 @@ export default function SettingsPage() {
                         violations: { ...config.violations, speed_limit_kmh: parseFloat(e.target.value) || 40.0 },
                       })
                     }
-                    className="w-full bg-slate-900 border border-white/10 rounded-lg p-2.5 text-xs font-mono text-white focus:outline-none focus:border-cyan-500"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-cyan-600"
                   />
                 </div>
               </div>
@@ -492,22 +492,22 @@ export default function SettingsPage() {
           </div>
 
           {/* Action Bar */}
-          <div className="flex items-center justify-between p-4 rounded-xl glass-panel border border-white/10">
+          <div className="flex items-center justify-between p-4 rounded-xl glass-panel border border-slate-200">
             <div className="flex items-center gap-2">
               {saveStatus === "SUCCESS" && (
-                <span className="flex items-center gap-1.5 text-xs font-mono text-emerald-400 font-semibold">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                <span className="flex items-center gap-1.5 text-xs font-mono text-emerald-700 font-semibold">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                   Configuration saved and synced to backend (default.yaml)!
                 </span>
               )}
               {saveStatus === "ERROR" && (
-                <span className="flex items-center gap-1.5 text-xs font-mono text-rose-400 font-semibold">
-                  <AlertCircle className="w-4 h-4 text-rose-400" />
+                <span className="flex items-center gap-1.5 text-xs font-mono text-rose-700 font-semibold">
+                  <AlertCircle className="w-4 h-4 text-rose-600" />
                   Failed to connect to backend server.
                 </span>
               )}
               {!saveStatus && (
-                <span className="text-xs font-mono text-slate-400">
+                <span className="text-xs font-mono text-slate-500">
                   Changes will be merged in-place into backend/configs/default.yaml
                 </span>
               )}

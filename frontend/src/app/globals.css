@@ -2,21 +2,21 @@
 
 @layer base {
   :root {
-    --bg-base: #07090e;
-    --bg-surface: #0d121d;
-    --bg-card: rgba(17, 24, 39, 0.7);
-    --border-color: rgba(255, 255, 255, 0.08);
-    --border-glow: rgba(56, 189, 248, 0.3);
+    --bg-base: #ffffff;
+    --bg-surface: #f8fafc;
+    --bg-card: #ffffff;
+    --border-color: #e2e8f0;
+    --border-glow: rgba(8, 145, 178, 0.35);
     
-    --accent-blue: #38bdf8;
-    --accent-cyan: #06b6d4;
-    --accent-green: #10b981;
-    --accent-yellow: #f59e0b;
-    --accent-red: #ef4444;
-    --accent-purple: #a855f7;
+    --accent-blue: #0284c7;
+    --accent-cyan: #0891b2;
+    --accent-green: #059669;
+    --accent-yellow: #d97706;
+    --accent-red: #dc2626;
+    --accent-purple: #9333ea;
     
-    --text-primary: #f8fafc;
-    --text-secondary: #94a3b8;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
     --text-muted: #64748b;
   }
 
@@ -28,26 +28,26 @@
   }
 }
 
-/* Glassmorphism card utilities */
+/* Light card utilities */
 .glass-panel {
-  background: rgba(13, 18, 29, 0.85);
+  background: #ffffff;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.45);
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 4px 16px -2px rgba(15, 23, 42, 0.06);
 }
 
 .glass-panel-glow {
-  background: rgba(13, 18, 29, 0.9);
+  background: #ffffff;
   backdrop-filter: blur(16px);
-  border: 1px solid rgba(56, 189, 248, 0.25);
-  box-shadow: 0 0 25px -5px rgba(56, 189, 248, 0.15);
+  border: 1px solid rgba(8, 145, 178, 0.35);
+  box-shadow: 0 4px 20px -4px rgba(8, 145, 178, 0.14);
 }
 
 .terminal-window {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  background: rgba(5, 8, 14, 0.95);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
 }
 
 /* Custom scrollbars */
@@ -56,14 +56,14 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.2);
+  background: #f1f5f9;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
+  background: #cbd5e1;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.3);
+  background: #94a3b8;
 }
 
 @keyframes pulseGlow {
