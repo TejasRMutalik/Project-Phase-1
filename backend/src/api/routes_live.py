@@ -36,11 +36,22 @@ async def get_status():
     if shared.pipeline and hasattr(shared.pipeline, "violation_engine"):
         sig_mode = shared.pipeline.violation_engine.signal_mode
         sig_state = shared.pipeline.violation_engine.get_current_light_status()
+    yolo_name = "yolo11s.pt"
+    ocr_name = "fast_plate_ocr"
+    plate_det = "None"
+    if shared.pipeline:
+        yolo_name = os.path.basename(getattr(shared.pipeline.detector, "weights_path", "yolo11s.pt"))
+        ocr_name = getattr(shared.pipeline.anpr, "ocr_engine", "fast_plate_ocr")
+        pw = getattr(shared.pipeline.anpr, "plate_weights", "")
+        plate_det = os.path.basename(pw) if pw else "OpenCV"
     return {
         "status": "operational",
         "active_cameras": 1,
         "version": "1.0.0",
-        "ml_engine": "YOLOv8 + DeepSORT + EasyOCR",
+        "ml_engine": f"{yolo_name} + DeepSORT + {ocr_name}",
+        "detector_weights": yolo_name,
+        "ocr_engine": ocr_name,
+        "plate_detector": plate_det,
         "scheduling_governor": "RATG-OC (Risk-Adaptive Temporal Gating)",
         "gating_enabled": getattr(shared.pipeline, "ratg_enabled", True) if shared.pipeline else True,
         "signal_mode": sig_mode,

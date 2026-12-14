@@ -21,14 +21,22 @@ try:
 except ImportError:
     YOLO = None
 
+try:
+    from fast_plate_ocr import LicensePlateRecognizer
+except ImportError:
+    LicensePlateRecognizer = None
+
 logger = logging.getLogger(__name__)
 
 class PlateRecogniser:
     def __init__(self, config_path: str = None):
         self.config_path = config_path
         self.reader = None
+        self.fast_ocr = None
         self.plate_detector = None
         self.plate_weights = ""
+        self.ocr_engine = "easyocr"
+        self.fast_ocr_model = "cct-s-v1-global-model"
         self.conf_threshold = 0.35
         self.languages = ['en']
 
@@ -45,11 +53,23 @@ class PlateRecogniser:
                 self.conf_threshold = anpr_cfg.get("confidence_threshold", self.conf_threshold)
                 self.languages = anpr_cfg.get("ocr_language", self.languages)
                 self.plate_weights = anpr_cfg.get("plate_weights", self.plate_weights)
+                self.ocr_engine = str(anpr_cfg.get("ocr_engine", self.ocr_engine)).lower()
+                self.fast_ocr_model = anpr_cfg.get("fast_ocr_model", self.fast_ocr_model)
                 logger.info(f"Loaded ANPR config from {self.config_path}")
             except Exception as e:
                 logger.warning(f"Error loading ANPR config from {self.config_path}: {e}")
 
     def _initialize_ocr(self):
+        if self.ocr_engine == "fast_plate_ocr" and LicensePlateRecognizer:
+            logger.info(f"Initializing fast-plate-ocr ({self.fast_ocr_model})...")
+            try:
+                self.fast_ocr = LicensePlateRecognizer(self.fast_ocr_model)
+                logger.info("fast-plate-ocr initialized successfully.")
+                return
+            except Exception as e:
+                logger.warning(f"Failed to initialize fast-plate-ocr, falling back to EasyOCR: {e}")
+                self.fast_ocr = None
+
         if easyocr:
             logger.info("Initializing EasyOCR pipeline...")
             try:
@@ -97,6 +117,9 @@ class PlateRecogniser:
                         return vehicle_crop[py1:py2, px1:px2]
             except Exception as e:
                 logger.warning(f"YOLOv8-LP plate localization error: {e}")
+            # When a trained plate detector is active and sees no plate, skip OCR
+            # instead of scanning bumper/background textures in the bottom 40%.
+            return None
         gray = cv2.cvtColor(vehicle_crop, cv2.COLOR_BGR2GRAY)
         bfilter = cv2.bilateralFilter(gray, 11, 17, 17)
         edged = cv2.Canny(bfilter, 30, 200)
@@ -147,6 +170,26 @@ class PlateRecogniser:
         if plate_crop is None or plate_crop.size == 0:
             return ("UNKNOWN", 0.0)
 
+        if self.fast_ocr is not None:
+            try:
+                preds = self.fast_ocr.run(plate_crop, return_confidence=True)
+                if preds:
+                    pred = preds[0]
+                    raw_plate = str(getattr(pred, "plate", "")).replace("_", "")
+                    cleaned_text = self.clean_plate_text(raw_plate)
+                    char_probs = getattr(pred, "char_probs", None)
+                    if char_probs is not None and len(char_probs) > 0:
+                        n_chars = max(1, min(len(raw_plate.strip()), len(char_probs)))
+                        conf = float(np.mean(char_probs[:n_chars]))
+                    else:
+                        conf = 0.0
+                    if conf >= self.conf_threshold and cleaned_text != "UNKNOWN":
+                        return (cleaned_text, conf)
+                    return ("UNKNOWN", conf)
+            except Exception as e:
+                logger.warning(f"Error during fast-plate-ocr: {e}")
+            return ("UNKNOWN", 0.0)
+
         if not self.reader:
             return ("UNKNOWN", 0.0)
 
@@ -158,6 +201,16 @@ class PlateRecogniser:
         try:
             results = self.reader.readtext(plate_crop)
             if results:
+                # Sort fragments top-to-bottom (row bucket) then left-to-right to merge 2-line Indian plates
+                valid_parts = [r for r in results if r[2] >= max(0.2, self.conf_threshold * 0.6)]
+                if len(valid_parts) > 1 and self.plate_detector is not None:
+                    row_h = max(10, int(plate_crop.shape[0] * 0.35))
+                    valid_parts.sort(key=lambda r: (int(((r[0][0][1] + r[0][2][1]) / 2.0) // row_h), r[0][0][0]))
+                    merged_text = self.clean_plate_text("".join(r[1] for r in valid_parts))
+                    avg_conf = float(sum(r[2] for r in valid_parts) / len(valid_parts))
+                    if avg_conf >= self.conf_threshold and merged_text != "UNKNOWN":
+                        return (merged_text, avg_conf)
+
                 best_match = max(results, key=lambda res: res[2]) # pick highest confidence
                 bbox, text, conf = best_match
                 cleaned_text = self.clean_plate_text(text)

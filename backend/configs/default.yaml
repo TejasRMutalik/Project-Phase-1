@@ -1,8 +1,11 @@
 model:
-  yolo_weights: "best.pt"
+  # Previous 20-epoch IDD weights (keep for comparison / autorickshaw support):
+  # yolo_weights: "best.pt"
+  # classes: [1, 3, 4, 6, 13] # IDD: autorickshaw, bus, car, motorcycle, truck
+  yolo_weights: "yolo11s.pt"
   confidence_threshold: 0.25
   iou_threshold: 0.45
-  classes: [1, 3, 4, 6, 13] # IDD: autorickshaw, bus, car, motorcycle, truck
+  classes: [2, 3, 5, 7] # COCO: car, motorcycle, bus, truck
 
 tracker:
   max_age: 30
@@ -10,9 +13,11 @@ tracker:
   nn_budget: 100
 
 anpr:
+  ocr_engine: "fast_plate_ocr" # Options: "fast_plate_ocr" | "easyocr" (previous)
+  fast_ocr_model: "cct-s-v1-global-model"
   ocr_language: ["en"]
-  confidence_threshold: 0.35
-  plate_weights: "" # Optional path to YOLOv8 license-plate detector .pt weights
+  confidence_threshold: 0.40
+  plate_weights: "weights/license-plate-finetune-v1s.pt" # YOLOv11-s license-plate detector weights
 
 camera:
   sources:
