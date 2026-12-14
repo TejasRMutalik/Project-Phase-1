@@ -68,26 +68,34 @@ class DeepSortTracker:
                 traces.append(float(np.trace(t.covariance)))
         return float(np.mean(traces)) if traces else 0.0
 
-    def update(self, detections: list, frame: np.ndarray = None) -> list:
+    def update(self, detections: list, frame: np.ndarray = None, propagate: bool = False) -> list:
         """
         Updates tracker with new detections.
-        In RATG-OC Primary Mode: detections contains YOLO detections.
-        In RATG-OC Propagate Mode: detections is empty ([]), advancing Kalman filter state without detector pass.
+        In RATG-OC Primary Mode (propagate=False): runs full DeepSORT update with YOLO detections.
+        In RATG-OC Propagate Mode (propagate=True): advances Kalman filter state via predict()
+        without calling mark_missed(), preventing tentative tracks from being deleted during skips.
         Returns active tracks list:
           [{"track_id": int/str, "bbox": [x1, y1, x2, y2], "class_id": int, "confidence": float}, ...]
         """
         active_tracks = []
 
         if self.tracker:
-            formatted_dets = []
-            if detections:
-                for det in detections:
-                    x1, y1, x2, y2, conf, cls_id = det
-                    w = max(1.0, x2 - x1)
-                    h = max(1.0, y2 - y1)
-                    formatted_dets.append(([x1, y1, w, h], conf, str(int(cls_id))))
+            if propagate:
+                self.tracker.tracker.predict()
+                for t in self.tracker.tracker.tracks:
+                    if not t.is_confirmed():
+                        t.time_since_update = 0
+                tracks = [t for t in self.tracker.tracker.tracks if not t.is_deleted()]
+            else:
+                formatted_dets = []
+                if detections:
+                    for det in detections:
+                        x1, y1, x2, y2, conf, cls_id = det
+                        w = max(1.0, x2 - x1)
+                        h = max(1.0, y2 - y1)
+                        formatted_dets.append(([x1, y1, w, h], conf, str(int(cls_id))))
 
-            tracks = self.tracker.update_tracks(formatted_dets, frame=frame)
+                tracks = self.tracker.update_tracks(formatted_dets, frame=frame)
 
             for track in tracks:
                 # Include confirmed or updated active tracks

@@ -142,10 +142,10 @@ class SurveillancePipeline:
         if should_detect:
             # Primary Mode: full detection forward pass
             detections = self.detector.detect(frame)
-            tracks = self.tracker.update(detections, frame=frame)
+            tracks = self.tracker.update(detections, frame=frame, propagate=False)
         else:
             # Propagate Mode: bypass detector entirely, advance active Kalman tracks
-            tracks = self.tracker.update([], frame=frame)
+            tracks = self.tracker.update([], frame=frame, propagate=True)
 
         self._last_tracks = tracks
 
