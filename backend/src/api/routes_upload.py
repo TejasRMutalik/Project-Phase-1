@@ -2,10 +2,14 @@ import os
 import uuid
 import csv
 import io
+import json
+import time
 import asyncio
 import logging
 
 import cv2
+import numpy as np
+import psutil
 from fastapi import APIRouter, UploadFile, File, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import StreamingResponse, FileResponse
 from sqlalchemy import func, distinct
@@ -19,38 +23,147 @@ from src.api import shared
 
 logger = logging.getLogger("ProjectPhase1")
 router = APIRouter()
+CANCELLED_JOBS = set()
+
+
+def _run_upload_pass(
+    file_path: str,
+    job: UploadJob,
+    db: Session,
+    job_id: str,
+    enable_ratg: bool,
+    disable_consensus: bool,
+    save_db: Session = None,
+    progress_offset: float = 0.0,
+    progress_scale: float = 1.0,
+):
+    cap = cv2.VideoCapture(file_path)
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+
+    local_pipeline = SurveillancePipeline(CONFIG_PATH)
+    local_pipeline.ratg_enabled = enable_ratg
+    if disable_consensus:
+        local_pipeline.consensus_cache.tau_c = 1e9
+
+    fidx = 0
+    detector_invocations = 0
+    ocr_calls = 0
+    track_frames_total = 0
+    plates_read = 0
+    plates_locked = 0
+    unique_track_ids = set()
+    unique_read_plates = {}
+    unique_plate_strings = set()
+    unique_locked_plates = {}
+    latencies = []
+    proc = psutil.Process(os.getpid())
+    peak_memory_mb = 0.0
+    start_wall = time.time()
+
+    while cap.isOpened():
+        if job_id in CANCELLED_JOBS:
+            cap.release()
+            return None
+        ret, frame = cap.read()
+        if not ret:
+            break
+        fidx += 1
+        t0 = time.time()
+        result = local_pipeline.process_frame(
+            frame,
+            frame_idx=fidx,
+            camera_id="UPLOAD-CAM",
+            db=save_db,
+            job_id=job_id if save_db else None,
+        )
+        latencies.append(time.time() - t0)
+        if result.get("detector_triggered", True):
+            detector_invocations += 1
+        for v in result.get("vehicles", []):
+            tid = str(v.get("track_id"))
+            unique_track_ids.add(tid)
+            track_frames_total += 1
+            if v.get("ocr_invoked", False):
+                ocr_calls += 1
+            pl = v.get("plate_number", "UNKNOWN")
+            if pl and pl != "UNKNOWN":
+                plates_read += 1
+                unique_read_plates[tid] = pl
+                unique_plate_strings.add(pl)
+            if v.get("plate_locked", False):
+                plates_locked += 1
+                unique_locked_plates[tid] = pl
+        mem_mb = proc.memory_info().rss / (1024 * 1024)
+        if mem_mb > peak_memory_mb:
+            peak_memory_mb = mem_mb
+
+        if save_db and shared.MAIN_LOOP:
+            asyncio.run_coroutine_threadsafe(shared.manager.broadcast(result), shared.MAIN_LOOP)
+        if fidx % 10 == 0:
+            pct = progress_offset + ((fidx / total_frames) * 100.0 * progress_scale)
+            job.progress = round(min(99.0, pct), 1)
+            db.commit()
+
+    cap.release()
+    wall_time = max(time.time() - start_wall, 1e-6)
+    return {
+        "frames": fidx,
+        "throughput_fps": round(fidx / wall_time, 1),
+        "mean_latency_ms": round((float(np.mean(latencies)) * 1000.0) if latencies else 0.0, 1),
+        "p95_latency_ms": round((float(np.percentile(latencies, 95)) * 1000.0) if latencies else 0.0, 1),
+        "peak_memory_gb": round(peak_memory_mb / 1024.0, 2),
+        "detector_invocations_pct": round((detector_invocations / max(1, fidx)) * 100.0, 1),
+        "ocr_calls_pct": round((ocr_calls / max(1, track_frames_total)) * 100.0, 1) if track_frames_total else 0.0,
+        "total_vehicles_tracked": track_frames_total,
+        "unique_tracks": len(unique_track_ids),
+        "plates_read": plates_read,
+        "unique_plates_read": len(unique_read_plates),
+        "unique_plate_strings": len(unique_plate_strings),
+        "plates_locked": plates_locked,
+        "unique_plates_locked": len(unique_locked_plates),
+    }
 
 
 def process_uploaded_video_job(job_id: str, file_path: str):
-    """Background task to process uploaded video with SurveillancePipeline."""
+    """Background task to process uploaded video with Baseline vs RATG-OC."""
     db = SessionLocal()
     try:
         job = db.query(UploadJob).filter(UploadJob.id == job_id).first()
         if not job:
             return
+        if job_id in CANCELLED_JOBS:
+            job.status = "CANCELLED"
+            db.commit()
+            return
         job.status = "PROCESSING"
         db.commit()
 
-        cap = cv2.VideoCapture(file_path)
-        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 1
+        # Pass 1: Baseline (Without RATG-OC)
+        baseline_metrics = _run_upload_pass(
+            file_path, job, db, job_id,
+            enable_ratg=False, disable_consensus=True, save_db=None,
+            progress_offset=0.0, progress_scale=0.45,
+        )
+        if baseline_metrics is None or job_id in CANCELLED_JOBS:
+            job.status = "CANCELLED"
+            db.commit()
+            return
 
-        local_pipeline = SurveillancePipeline(CONFIG_PATH)
-        fidx = 0
-        while cap.isOpened():
-            ret, frame = cap.read()
-            if not ret:
-                break
-            fidx += 1
-            result = local_pipeline.process_frame(
-                frame, frame_idx=fidx, camera_id="UPLOAD-CAM", db=db, job_id=job_id
-            )
-            if shared.MAIN_LOOP:
-                asyncio.run_coroutine_threadsafe(shared.manager.broadcast(result), shared.MAIN_LOOP)
-            if fidx % 10 == 0:
-                job.progress = round((fidx / total_frames) * 100.0, 1)
-                db.commit()
+        # Pass 2: Proposed (With RATG-OC)
+        ratg_metrics = _run_upload_pass(
+            file_path, job, db, job_id,
+            enable_ratg=True, disable_consensus=False, save_db=db,
+            progress_offset=45.0, progress_scale=0.55,
+        )
+        if ratg_metrics is None or job_id in CANCELLED_JOBS:
+            job.status = "CANCELLED"
+            db.commit()
+            return
 
-        cap.release()
+        metrics_path = os.path.join(UPLOAD_DIR, f"{job_id}_metrics.json")
+        with open(metrics_path, "w", encoding="utf-8") as mf:
+            json.dump({"baseline": baseline_metrics, "ratg_oc": ratg_metrics}, mf, indent=2)
+
         job.status = "COMPLETED"
         job.progress = 100.0
         db.commit()
@@ -124,19 +237,15 @@ async def get_job_video(job_id: str, db: Session = Depends(get_db)):
     return FileResponse(file_path, media_type="video/mp4")
 
 
-@router.get("/api/jobs/{job_id}")
-async def get_job_status(job_id: str, db: Session = Depends(get_db)):
-    """Get upload job status."""
-    job = db.query(UploadJob).filter(UploadJob.id == job_id).first()
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    return {
-        "job_id": job.id,
-        "filename": job.filename,
-        "status": job.status,
-        "progress": job.progress,
-        "created_at": job.created_at.isoformat() if job.created_at else None
-    }
+def load_job_metrics(job_id: str):
+    metrics_path = os.path.join(UPLOAD_DIR, f"{job_id}_metrics.json")
+    if os.path.isfile(metrics_path):
+        try:
+            with open(metrics_path, "r", encoding="utf-8") as mf:
+                return json.load(mf)
+        except Exception:
+            return None
+    return None
 
 
 @router.get("/api/jobs")
@@ -167,9 +276,24 @@ async def list_jobs(limit: int = 4, db: Session = Depends(get_db)):
             "vehicles_detected": vehicle_count,
             "violations_flagged": violation_count,
             "thumbnail_url": f"/api/jobs/{job.id}/thumbnail",
-            "video_url": f"/api/jobs/{job.id}/video"
+            "video_url": f"/api/jobs/{job.id}/video",
+            "metrics": load_job_metrics(job.id),
         })
     return result
+
+
+@router.post("/api/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str, db: Session = Depends(get_db)):
+    """Cancel an in-progress or pending video analysis job."""
+    job = db.query(UploadJob).filter(UploadJob.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.status in ("COMPLETED", "FAILED", "CANCELLED"):
+        return {"job_id": job.id, "status": job.status}
+    CANCELLED_JOBS.add(job_id)
+    job.status = "CANCELLED"
+    db.commit()
+    return {"job_id": job.id, "status": "CANCELLED"}
 
 
 @router.get("/api/jobs/{job_id}")
@@ -201,6 +325,7 @@ async def get_job_status(job_id: str, db: Session = Depends(get_db)):
         "violations_flagged": violation_count,
         "thumbnail_url": f"/api/jobs/{job.id}/thumbnail",
         "video_url": f"/api/jobs/{job.id}/video",
+        "metrics": load_job_metrics(job.id),
     }
 
 

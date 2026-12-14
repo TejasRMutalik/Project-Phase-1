@@ -4,27 +4,44 @@ import React, { useState, useEffect, useRef } from "react";
 import Header from "@/components/Header";
 import {
   UploadCloud,
-  FileCheck,
-  Download,
-  AlertCircle,
-  Clock,
-  Car,
-  ShieldAlert,
-  CheckCircle2,
-  Filter,
   RefreshCw,
-  FileSpreadsheet
+  FileSpreadsheet,
+  XCircle,
+  Info,
+  X
 } from "lucide-react";
+
+interface JobMetrics {
+  frames?: number;
+  throughput_fps?: number;
+  mean_latency_ms?: number;
+  p95_latency_ms?: number;
+  peak_memory_gb?: number;
+  detector_invocations_pct?: number;
+  ocr_calls_pct?: number;
+  total_vehicles_tracked?: number;
+  unique_tracks?: number;
+  plates_read?: number;
+  unique_plates_read?: number;
+  unique_plate_strings?: number;
+  plates_locked?: number;
+  unique_plates_locked?: number;
+}
+
+interface JobMetricsBundle {
+  baseline?: JobMetrics | null;
+  ratg_oc?: JobMetrics | null;
+}
 
 interface UploadJob {
   id: string;
   filename: string;
-  status: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
+  status: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED" | "CANCELLED";
   progress: number;
   thumbnail_url?: string;
   vehicles_detected: number;
-  violations_flagged: number;
   timestamp?: string;
+  metrics?: (JobMetrics & JobMetricsBundle) | null;
 }
 
 interface JobResultItem {
@@ -34,31 +51,215 @@ interface JobResultItem {
   confidence: number;
   plate_number: string;
   plate_confidence?: number;
-  violation_type: string | null;
-  speed_kmh?: number;
   timestamp?: string;
+}
+
+const METRIC_ROWS: { label: string; key: keyof JobMetrics; suffix?: string; tip: string }[] = [
+  { label: "Throughput (frame/s)", key: "throughput_fps", suffix: " FPS", tip: "Average frames processed per second across the video." },
+  { label: "Mean latency (ms/frame)", key: "mean_latency_ms", suffix: " ms", tip: "Average end-to-end processing time per frame." },
+  { label: "P95 latency (ms/frame)", key: "p95_latency_ms", suffix: " ms", tip: "95th percentile frame latency." },
+  { label: "Peak memory (GB)", key: "peak_memory_gb", suffix: " GB", tip: "Maximum process RAM observed during analysis." },
+  { label: "Detector invocations (% frames)", key: "detector_invocations_pct", suffix: "%", tip: "Share of frames where YOLOv11s ran (lower means more skipped frames)." },
+  { label: "OCR calls (% track-frames)", key: "ocr_calls_pct", suffix: "%", tip: "Share of track-frames where OCR ran (lower means more OCR skipped after lock)." },
+  { label: "Track-frames evaluated", key: "total_vehicles_tracked", tip: "Total vehicle-frame instances processed." },
+  { label: "Unique tracks", key: "unique_tracks", tip: "Total distinct DeepSORT vehicle track IDs observed." },
+  { label: "Plates read count", key: "plates_read", tip: "Total vehicle-frames that produced a valid plate output." },
+  { label: "Unique tracks with plate", key: "unique_plates_read", tip: "Distinct vehicles that received at least one plate read." },
+  { label: "Unique plate strings seen", key: "unique_plate_strings", tip: "Count of distinct physical plate strings resolved." },
+  { label: "Plates locked count", key: "plates_locked", tip: "Vehicle-frames where plate consensus was locked and OCR stopped." },
+  { label: "Unique plates locked", key: "unique_plates_locked", tip: "Distinct vehicle tracks whose plate locked via consensus." }
+];
+
+function formatDiff(key: keyof JobMetrics, base?: number, ratg?: number): { text: string; tone: string } {
+  if (base === undefined || base === null || ratg === undefined || ratg === null) {
+    return { text: "—", tone: "text-slate-400" };
+  }
+  const delta = ratg - base;
+  if (key === "throughput_fps") {
+    if (base <= 0) return { text: "—", tone: "text-slate-500" };
+    const pct = Math.round(((ratg - base) / base) * 100);
+    return {
+      text: pct >= 0 ? `+${pct}% faster` : `${pct}% slower`,
+      tone: pct >= 0 ? "text-emerald-700 font-medium" : "text-rose-700 font-medium"
+    };
+  }
+  if (key === "mean_latency_ms" || key === "p95_latency_ms") {
+    if (base <= 0) return { text: "—", tone: "text-slate-500" };
+    const pct = Math.round(((ratg - base) / base) * 100);
+    return {
+      text: pct <= 0 ? `${Math.abs(pct)}% faster` : `+${pct}% slower`,
+      tone: pct <= 0 ? "text-emerald-700 font-medium" : "text-rose-700 font-medium"
+    };
+  }
+  if (key === "detector_invocations_pct" || key === "ocr_calls_pct") {
+    if (base <= 0) return { text: "—", tone: "text-slate-500" };
+    const saved = Math.round(((base - ratg) / base) * 100);
+    return {
+      text: saved >= 0 ? `${saved}% skipped` : `+${Math.abs(saved)}% more`,
+      tone: saved >= 0 ? "text-slate-900 font-medium" : "text-slate-600"
+    };
+  }
+  if (key === "unique_plate_strings") {
+    return {
+      text: delta < 0 ? `${Math.abs(delta)} fewer typos` : delta === 0 ? "Same" : `+${delta}`,
+      tone: delta <= 0 ? "text-emerald-700 font-medium" : "text-slate-600"
+    };
+  }
+  if (key === "plates_locked" || key === "unique_plates_locked") {
+    return {
+      text: delta > 0 ? `+${delta} locked` : `${delta}`,
+      tone: delta > 0 ? "text-emerald-700 font-medium" : "text-slate-500"
+    };
+  }
+  const rounded = Number.isInteger(delta) ? delta : Number(delta.toFixed(2));
+  return {
+    text: rounded > 0 ? `+${rounded}` : `${rounded}`,
+    tone: "text-slate-600"
+  };
+}
+
+function MetricsTable({ metrics }: { metrics?: (JobMetrics & JobMetricsBundle) | null }) {
+  const [openTip, setOpenTip] = useState<string | null>(null);
+  const base: JobMetrics | null = metrics?.baseline ?? null;
+  const ratg: JobMetrics | null = metrics?.ratg_oc ?? (metrics && metrics.throughput_fps !== undefined ? metrics : null);
+
+  const fpsBase = base?.throughput_fps;
+  const fpsRatg = ratg?.throughput_fps;
+  const detBase = base?.detector_invocations_pct;
+  const detRatg = ratg?.detector_invocations_pct;
+  const ocrBase = base?.ocr_calls_pct;
+  const ocrRatg = ratg?.ocr_calls_pct;
+  const strBase = base?.unique_plate_strings;
+  const strRatg = ratg?.unique_plate_strings;
+  const hasComparison = Boolean(base && ratg);
+
+  return (
+    <div className="space-y-3">
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-xs">
+          <thead>
+            <tr className="border-b border-slate-200 text-slate-500 font-medium">
+              <th className="pb-2">Metric</th>
+              <th className="pb-2 text-right">Without RATG-OC</th>
+              <th className="pb-2 text-right">With RATG-OC</th>
+              <th className="pb-2 text-right">Difference</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {METRIC_ROWS.map((row) => {
+              const bVal = base?.[row.key];
+              const rVal = ratg?.[row.key];
+              const bStr = bVal !== undefined && bVal !== null ? `${bVal}${row.suffix || ""}` : "—";
+              const rStr = rVal !== undefined && rVal !== null ? `${rVal}${row.suffix || ""}` : "—";
+              const diff = formatDiff(row.key, bVal, rVal);
+              const isOpen = openTip === row.key;
+
+              return (
+                <tr key={row.key} className="hover:bg-slate-50">
+                  <td className="py-2 text-slate-700">
+                    <div className="flex items-center gap-1.5">
+                      <span>{row.label}</span>
+                      <button
+                        type="button"
+                        onClick={() => setOpenTip(isOpen ? null : row.key)}
+                        title={row.tip}
+                        className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <Info className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    {isOpen && (
+                      <div className="mt-1 text-[11px] text-slate-600 bg-slate-100 rounded px-2 py-1">
+                        {row.tip}
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-2 text-right font-mono tabular-nums text-slate-600">{bStr}</td>
+                  <td className="py-2 text-right font-mono tabular-nums font-semibold text-slate-900">{rStr}</td>
+                  <td className={`py-2 text-right tabular-nums ${diff.tone}`}>{diff.text}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="p-3 rounded-md bg-slate-50 border border-slate-200 text-xs text-slate-700">
+        <span className="font-semibold text-slate-900">Summary: </span>
+        {hasComparison ? (
+          <span>
+            RATG-OC ran at <strong>{fpsRatg} FPS</strong> vs <strong>{fpsBase} FPS</strong> baseline (
+            {fpsBase && fpsRatg ? `${Math.round(((fpsRatg - fpsBase) / fpsBase) * 100)}% faster` : "—"}), skipped{" "}
+            <strong>
+              {detBase && detRatg !== undefined ? `${Math.max(0, Math.round(((detBase - detRatg) / detBase) * 100))}%` : "0%"}
+            </strong>{" "}
+            of YOLO frames and{" "}
+            <strong>
+              {ocrBase && ocrRatg !== undefined ? `${Math.max(0, Math.round(((ocrBase - ocrRatg) / ocrBase) * 100))}%` : "0%"}
+            </strong>{" "}
+            of OCR calls, reducing noisy plate strings from <strong>{strBase ?? "—"}</strong> to{" "}
+            <strong>{strRatg ?? "—"}</strong>.
+          </span>
+        ) : (
+          <span>
+            Upload a video to run both Baseline (Without RATG-OC) and Proposed (With RATG-OC) passes and populate this comparison.
+          </span>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export default function VideoAnalysisPage() {
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState<boolean>(false);
+  const [cancelling, setCancelling] = useState<boolean>(false);
   const [currentJob, setCurrentJob] = useState<UploadJob | null>(null);
   const [allJobs, setAllJobs] = useState<UploadJob[]>([]);
   const [results, setResults] = useState<JobResultItem[]>([]);
   const [loadingResults, setLoadingResults] = useState<boolean>(false);
-  const [filterType, setFilterType] = useState<string>("ALL");
+  const [filterType, setFilterType] = useState<"ALL" | "LOCKED_ONLY">("ALL");
+
+  const [modalJob, setModalJob] = useState<UploadJob | null>(null);
+  const [modalResults, setModalResults] = useState<JobResultItem[]>([]);
+  const [loadingModal, setLoadingModal] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Fetch all jobs on load
-  const fetchJobs = async () => {
+  const fetchJobResultsList = async (jobId: string): Promise<JobResultItem[]> => {
+    const res = await fetch(`/api/jobs/${jobId}/results`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    if (Array.isArray(data)) return data;
+    if (Array.isArray(data.results)) return data.results;
+    if (Array.isArray(data.violations)) return data.violations;
+    return [];
+  };
+
+  const fetchResults = async (jobId: string) => {
+    setLoadingResults(true);
+    try {
+      const list = await fetchJobResultsList(jobId);
+      setResults(list);
+    } catch {
+      setResults([]);
+    } finally {
+      setLoadingResults(false);
+    }
+  };
+
+  const fetchJobs = async (autoSelectLatest = false) => {
     try {
       const res = await fetch("/api/jobs?limit=20");
       if (res.ok) {
-        const data = await res.json();
+        const data: UploadJob[] = (await res.json()) || [];
         setAllJobs(data);
-        if (!currentJob && data.length > 0) {
-          selectJob(data[0]);
+        if (autoSelectLatest && !currentJob && data.length > 0) {
+          const latest = data[0];
+          setCurrentJob(latest);
+          if (latest.status === "COMPLETED") {
+            fetchResults(latest.id);
+          }
         }
       }
     } catch (err) {
@@ -67,12 +268,17 @@ export default function VideoAnalysisPage() {
   };
 
   useEffect(() => {
-    fetchJobs();
+    fetchJobs(true);
   }, []);
 
-  // Poll active job progress
   useEffect(() => {
-    if (!currentJob || !currentJob.id || currentJob.status === "COMPLETED" || currentJob.status === "FAILED") {
+    if (
+      !currentJob ||
+      !currentJob.id ||
+      currentJob.status === "COMPLETED" ||
+      currentJob.status === "FAILED" ||
+      currentJob.status === "CANCELLED"
+    ) {
       return;
     }
 
@@ -81,10 +287,17 @@ export default function VideoAnalysisPage() {
         const res = await fetch(`/api/jobs/${currentJob.id}`);
         if (res.ok) {
           const updated = await res.json();
-          setCurrentJob(updated);
-          if (updated.status === "COMPLETED") {
-            fetchResults(updated.id);
-            fetchJobs();
+          const norm: UploadJob = {
+            ...currentJob,
+            ...updated,
+            id: String(updated.job_id || updated.id || currentJob.id)
+          };
+          setCurrentJob(norm);
+          if (norm.status === "COMPLETED") {
+            fetchResults(norm.id);
+            fetchJobs(false);
+          } else if (norm.status === "CANCELLED" || norm.status === "FAILED") {
+            fetchJobs(false);
           }
         }
       } catch (err) {
@@ -95,36 +308,19 @@ export default function VideoAnalysisPage() {
     return () => clearInterval(interval);
   }, [currentJob]);
 
-  // Fetch results for a job
-  const fetchResults = async (jobId: string) => {
-    setLoadingResults(true);
-    try {
-      const res = await fetch(`/api/jobs/${jobId}/results`);
-      if (res.ok) {
-        const data = await res.json();
-        const list = Array.isArray(data)
-          ? data
-          : Array.isArray(data.results)
-            ? data.results
-            : Array.isArray(data.violations)
-              ? data.violations
-              : [];
-        setResults(list);
-      }
-    } catch (err) {
-      console.error("Error fetching results:", err);
-      setResults([]);
-    } finally {
-      setLoadingResults(false);
-    }
-  };
-
-  const selectJob = (job: UploadJob) => {
-    setCurrentJob(job);
+  const openJobModal = async (job: UploadJob) => {
+    setModalJob(job);
+    setModalResults([]);
     if (job.status === "COMPLETED") {
-      fetchResults(job.id);
-    } else {
-      setResults([]);
+      setLoadingModal(true);
+      try {
+        const list = await fetchJobResultsList(job.id);
+        setModalResults(list);
+      } catch {
+        setModalResults([]);
+      } finally {
+        setLoadingModal(false);
+      }
     }
   };
 
@@ -133,91 +329,88 @@ export default function VideoAnalysisPage() {
     if (!file) return;
 
     setUploading(true);
+    setResults([]);
     const formData = new FormData();
     formData.append("file", file);
 
     try {
-      let res = await fetch("/api/upload_video", {
-        method: "POST",
-        body: formData,
-      });
-
-      // If Next.js proxy rejects large body (>10MB), upload directly to backend
+      let res = await fetch("/api/upload_video", { method: "POST", body: formData });
       if (!res.ok && (res.status === 413 || res.status >= 500)) {
-        res = await fetch("http://127.0.0.1:8000/api/upload_video", {
-          method: "POST",
-          body: formData,
-        });
+        res = await fetch("http://127.0.0.1:8000/api/upload_video", { method: "POST", body: formData });
       }
 
       if (res.ok) {
         const data = await res.json();
-        const newJob: UploadJob = {
+        setCurrentJob({
           id: data.job_id,
           filename: data.filename,
           status: "PENDING",
           progress: 0,
           vehicles_detected: 0,
-          violations_flagged: 0,
-        };
-        setCurrentJob(newJob);
+          metrics: null
+        });
         setFile(null);
         if (fileInputRef.current) fileInputRef.current.value = "";
-        fetchJobs();
+        fetchJobs(false);
       } else {
         alert("Upload failed. Ensure backend is running.");
       }
-    } catch (err) {
-      console.error("Upload error:", err);
+    } catch {
       alert("Failed to connect to backend server.");
     } finally {
       setUploading(false);
     }
   };
 
-  const downloadCSV = () => {
+  const handleCancelJob = async () => {
     if (!currentJob) return;
-    window.open(`/api/jobs/${currentJob.id}/report.csv`, "_blank");
+    setCancelling(true);
+    try {
+      const res = await fetch(`/api/jobs/${currentJob.id}/cancel`, { method: "POST" });
+      if (res.ok) {
+        setCurrentJob({ ...currentJob, status: "CANCELLED" });
+        fetchJobs(false);
+      }
+    } finally {
+      setCancelling(false);
+    }
   };
 
-  const filteredResults = (Array.isArray(results) ? results : []).filter((r) => {
-    if (filterType === "VIOLATIONS_ONLY") return !!r.violation_type;
-    if (filterType === "CLEAN_ONLY") return !r.violation_type;
+  const downloadCSV = (jobId?: string) => {
+    const id = jobId || currentJob?.id;
+    if (!id) return;
+    window.open(`/api/jobs/${id}/report.csv`, "_blank");
+  };
+
+  const safeResults = Array.isArray(results) ? results : [];
+  const lockedCount = safeResults.filter((r) => r.plate_number && r.plate_number !== "UNKNOWN").length;
+  const filteredResults = safeResults.filter((r) => {
+    if (filterType === "LOCKED_ONLY") return r.plate_number && r.plate_number !== "UNKNOWN";
     return true;
   });
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-white">
+    <div className="flex-1 flex flex-col min-h-0 bg-slate-50">
       <Header
-        title="Offline Video Analysis & Evidence Processing"
-        subtitle="Batch RATG-OC Inspection Engine"
+        title="Video Analysis"
+        subtitle="Dual-pass Baseline vs. RATG-OC evaluation and plate registry"
       />
 
-      <div className="flex-1 p-5 overflow-y-auto space-y-5">
-        {/* Top: Upload Card & Active Job Banner */}
+      <div className="flex-1 p-6 overflow-y-auto space-y-5">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Upload Dropzone Form (5 cols) */}
-          <div className="lg:col-span-5 glass-panel rounded-xl p-5 border border-slate-200 flex flex-col justify-between">
+          {/* Upload Card */}
+          <div className="lg:col-span-5 surface-card rounded-xl p-5 flex flex-col justify-between">
             <div>
-              <div className="flex items-center gap-2 mb-3">
-                <UploadCloud className="w-5 h-5 text-cyan-600" />
-                <h2 className="text-sm font-mono font-bold text-slate-900 tracking-wide uppercase">
-                  Upload Surveillance Footage
-                </h2>
-              </div>
-              <p className="text-xs text-slate-600 mb-4 leading-relaxed font-sans">
-                Upload MP4, AVI, or MOV intersection footage to evaluate through the complete
-                RATG-OC pipeline (YOLOv8 + DeepSORT + EasyOCR + Violation checks).
+              <h2 className="text-sm font-semibold text-slate-900 mb-1">Upload Video</h2>
+              <p className="text-xs text-slate-500 mb-4">
+                Runs both Without RATG-OC and With RATG-OC passes to measure speedup, skip rates, and locked plates.
               </p>
 
-              <form onSubmit={handleUpload} className="space-y-4">
-                <label className="border-2 border-dashed border-slate-300 hover:border-cyan-500 rounded-xl p-6 flex flex-col items-center justify-center cursor-pointer transition-colors bg-slate-50">
-                  <UploadCloud className="w-8 h-8 text-slate-400 mb-2" />
-                  <span className="text-xs font-mono text-slate-700">
-                    {file ? file.name : "Drag & drop video or click to browse"}
-                  </span>
-                  <span className="text-[10px] text-slate-500 mt-1 font-mono">
-                    H.264 / MP4 Recommended (up to 500 MB)
+              <form onSubmit={handleUpload} className="space-y-3">
+                <label className="border border-dashed border-slate-300 hover:border-slate-500 rounded-md p-6 flex flex-col items-center justify-center cursor-pointer transition-colors bg-slate-50">
+                  <UploadCloud className="w-6 h-6 text-slate-400 mb-2" />
+                  <span className="text-xs font-medium text-slate-700">
+                    {file ? file.name : "Choose an MP4, AVI, or MOV file"}
                   </span>
                   <input
                     ref={fileInputRef}
@@ -231,52 +424,52 @@ export default function VideoAnalysisPage() {
                 <button
                   type="submit"
                   disabled={!file || uploading}
-                  className="w-full py-2.5 px-4 rounded-lg bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white font-mono text-xs font-semibold tracking-wider transition-colors shadow-lg shadow-cyan-600/20 flex items-center justify-center gap-2"
+                  className="w-full py-2 px-4 rounded-md bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-medium transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {uploading ? (
                     <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>UPLOADING TO PIPELINE...</span>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Uploading...</span>
                     </>
                   ) : (
-                    <>
-                      <FileCheck className="w-4 h-4" />
-                      <span>DISPATCH VIDEO FOR ANALYSIS</span>
-                    </>
+                    <span>Run Analysis</span>
                   )}
                 </button>
               </form>
             </div>
           </div>
 
-          {/* Active Job Progress & Summary (7 cols) */}
-          <div className="lg:col-span-7 glass-panel rounded-xl p-5 border border-slate-200 flex flex-col justify-between">
+          {/* Latest / Active Job Card */}
+          <div className="lg:col-span-7 surface-card rounded-xl p-5 flex flex-col justify-between">
             {currentJob ? (
               <div>
-                <div className="flex items-center justify-between pb-3 border-b border-slate-200 mb-4">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-200 mb-4 flex-wrap gap-2">
                   <div>
-                    <span className="text-[10px] font-mono uppercase text-slate-500 font-semibold tracking-wider">
-                      Selected Job Evaluation
-                    </span>
-                    <h3 className="text-sm font-mono font-bold text-slate-900 truncate max-w-md">
+                    <div className="text-xs text-slate-500">Latest Analysis</div>
+                    <h3 className="text-sm font-semibold text-slate-900 truncate max-w-md">
                       {currentJob.filename}
                     </h3>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span
-                      className={`text-xs font-mono px-2.5 py-1 rounded-md font-bold uppercase ${currentJob.status === "COMPLETED"
-                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                        : currentJob.status === "PROCESSING"
-                          ? "bg-cyan-50 text-cyan-700 border border-cyan-200 animate-pulse"
-                          : "bg-slate-100 text-slate-700 border border-slate-200"
-                        }`}
-                    >
+                    <span className="text-xs px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-medium">
                       {currentJob.status}
                     </span>
+
+                    {(currentJob.status === "PENDING" || currentJob.status === "PROCESSING") && (
+                      <button
+                        onClick={handleCancelJob}
+                        disabled={cancelling}
+                        className="flex items-center gap-1 px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>{cancelling ? "Cancelling..." : "Cancel"}</span>
+                      </button>
+                    )}
+
                     {currentJob.status === "COMPLETED" && (
                       <button
-                        onClick={downloadCSV}
-                        className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-mono font-semibold transition-colors shadow-sm"
+                        onClick={() => downloadCSV(currentJob.id)}
+                        className="flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium cursor-pointer"
                       >
                         <FileSpreadsheet className="w-3.5 h-3.5" />
                         <span>Export CSV</span>
@@ -285,154 +478,161 @@ export default function VideoAnalysisPage() {
                   </div>
                 </div>
 
-                {/* Progress bar if processing */}
-                {currentJob.status === "PROCESSING" && (
+                {(currentJob.status === "PROCESSING" || currentJob.status === "PENDING") && (
                   <div className="mb-4">
-                    <div className="flex items-center justify-between text-xs font-mono text-slate-600 mb-1">
-                      <span>RATG-OC Batch Execution</span>
-                      <span className="text-cyan-700 font-bold">{Math.floor(currentJob.progress)}%</span>
+                    <div className="flex items-center justify-between text-xs text-slate-600 mb-1">
+                      <span>Processing</span>
+                      <span className="tabular-nums font-medium">{Math.floor(currentJob.progress)}%</span>
                     </div>
-                    <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                    <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
                       <div
-                        className="h-full bg-gradient-to-r from-cyan-500 to-blue-500 transition-all duration-300"
+                        className="h-full bg-slate-900 transition-all duration-300"
                         style={{ width: `${currentJob.progress}%` }}
                       />
                     </div>
                   </div>
                 )}
 
-                {/* Job KPI cards */}
                 <div className="grid grid-cols-3 gap-3">
-                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                    <div className="text-[10px] font-mono text-slate-500 uppercase">Vehicles Detected</div>
-                    <div className="text-xl font-bold font-mono text-slate-900 mt-1">
-                      {currentJob.vehicles_detected}
+                  <div className="p-3 rounded-md bg-slate-50 border border-slate-200">
+                    <div className="text-xs text-slate-500">Unique Vehicles</div>
+                    <div className="text-xl font-semibold tabular-nums text-slate-900 mt-1">
+                      {safeResults.length > 0 ? safeResults.length : currentJob.vehicles_detected}
                     </div>
                   </div>
-                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                    <div className="text-[10px] font-mono text-slate-500 uppercase">Infractions Flagged</div>
-                    <div className="text-xl font-bold font-mono text-rose-600 mt-1">
-                      {currentJob.violations_flagged}
+                  <div className="p-3 rounded-md bg-slate-50 border border-slate-200">
+                    <div className="text-xs text-slate-500">Plates Resolved</div>
+                    <div className="text-xl font-semibold tabular-nums text-slate-900 mt-1">
+                      {lockedCount}
                     </div>
                   </div>
-                  <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">
-                    <div className="text-[10px] font-mono text-slate-500 uppercase">Infraction Rate</div>
-                    <div className="text-xl font-bold font-mono text-amber-600 mt-1">
-                      {currentJob.vehicles_detected > 0
-                        ? `${Math.round((currentJob.violations_flagged / currentJob.vehicles_detected) * 100)}%`
-                        : "0%"}
+                  <div className="p-3 rounded-md bg-slate-50 border border-slate-200">
+                    <div className="text-xs text-slate-500">Resolution Rate</div>
+                    <div className="text-xl font-semibold tabular-nums text-slate-900 mt-1">
+                      {safeResults.length > 0 ? `${Math.round((lockedCount / safeResults.length) * 100)}%` : "0%"}
                     </div>
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="py-12 text-center text-xs font-mono text-slate-500">
-                Select an uploaded job below or upload new video footage to inspect findings.
+              <div className="py-12 text-center text-xs text-slate-500">
+                No analysis jobs yet. Upload a video on the left to start.
               </div>
             )}
           </div>
         </div>
 
-        {/* Results Data Table */}
-        <div className="glass-panel rounded-xl p-5 border border-slate-200 space-y-4">
-          <div className="flex items-center justify-between flex-wrap gap-3 pb-3 border-b border-slate-200">
-            <div className="flex items-center gap-2">
-              <FileCheck className="w-4 h-4 text-cyan-600" />
-              <h3 className="text-xs font-mono font-bold text-slate-900 tracking-wider uppercase">
-                Detailed Vehicle & Violation Registry
+        {/* Two-Column Results */}
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+          <div className="xl:col-span-6 surface-card rounded-xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
+              <h3 className="text-sm font-semibold text-slate-900">
+                Performance Comparison
               </h3>
+              <span
+                className="inline-flex items-center gap-1 text-xs text-slate-500"
+                title="Click any (i) button to view metric definitions."
+              >
+                <Info className="w-3.5 h-3.5 text-slate-400" />
+                <span>Without vs. With RATG-OC</span>
+              </span>
             </div>
 
-            {/* Filter buttons */}
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => setFilterType("ALL")}
-                className={`px-3 py-1 rounded text-xs font-mono font-semibold transition-colors ${filterType === "ALL"
-                  ? "bg-cyan-50 text-cyan-700 border border-cyan-200"
-                  : "text-slate-600 hover:bg-slate-100"
-                  }`}
-              >
-                All Records ({results.length})
-              </button>
-              <button
-                onClick={() => setFilterType("VIOLATIONS_ONLY")}
-                className={`px-3 py-1 rounded text-xs font-mono font-semibold transition-colors ${filterType === "VIOLATIONS_ONLY"
-                  ? "bg-rose-50 text-rose-700 border border-rose-200"
-                  : "text-slate-600 hover:bg-slate-100"
-                  }`}
-              >
-                Violations ({results.filter((r) => r.violation_type).length})
-              </button>
-            </div>
+            <MetricsTable metrics={currentJob?.metrics} />
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs font-mono">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500 text-[10px] uppercase">
-                  <th className="pb-2.5">Track ID</th>
-                  <th className="pb-2.5">Classification</th>
-                  <th className="pb-2.5">License Plate</th>
-                  <th className="pb-2.5">Plate Conf</th>
-                  <th className="pb-2.5">Speed</th>
-                  <th className="pb-2.5">Infraction Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredResults.map((item, idx) => (
-                  <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                    <td className="py-2.5 text-slate-800 font-semibold">#{item.track_id}</td>
-                    <td className="py-2.5 text-slate-700">{item.vehicle_class}</td>
-                    <td className="py-2.5">
-                      <span
-                        className={`px-2 py-0.5 rounded font-semibold text-xs ${item.plate_number && item.plate_number !== "UNKNOWN"
-                          ? "bg-cyan-50 text-cyan-700 border border-cyan-200"
-                          : "text-slate-400"
-                          }`}
-                      >
-                        {item.plate_number || "UNKNOWN"}
-                      </span>
-                    </td>
-                    <td className="py-2.5 text-slate-600">
-                      {item.plate_confidence ? `${Math.round(item.plate_confidence * 100)}%` : "—"}
-                    </td>
-                    <td className="py-2.5 text-slate-700">
-                      {item.speed_kmh ? `${item.speed_kmh} km/h` : "—"}
-                    </td>
-                    <td className="py-2.5">
-                      {item.violation_type ? (
-                        <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-[10px]">
-                          {item.violation_type}
-                        </span>
-                      ) : (
-                        <span className="text-emerald-700 text-[10px] flex items-center gap-1 font-semibold">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> COMPLIANT
-                        </span>
-                      )}
-                    </td>
+          <div className="xl:col-span-6 surface-card rounded-xl p-5 space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2 pb-2.5 border-b border-slate-200">
+              <div className="flex items-center gap-1.5">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Detailed Vehicle &amp; Plate Registry
+                </h3>
+                <span title="Consolidated per-track vehicle class and locked license plate records for CSV export.">
+                  <Info className="w-3.5 h-3.5 text-slate-400" />
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => setFilterType("ALL")}
+                  className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
+                    filterType === "ALL"
+                      ? "bg-slate-900 text-white"
+                      : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  All Records ({safeResults.length})
+                </button>
+                <button
+                  onClick={() => setFilterType("LOCKED_ONLY")}
+                  className={`px-2.5 py-1 rounded text-xs font-medium cursor-pointer ${
+                    filterType === "LOCKED_ONLY"
+                      ? "bg-slate-900 text-white"
+                      : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  Locked Plates ({lockedCount})
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto max-h-[460px]">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500 font-medium">
+                    <th className="pb-2">Track ID</th>
+                    <th className="pb-2">Vehicle</th>
+                    <th className="pb-2">License Plate</th>
+                    <th className="pb-2">Conf</th>
+                    <th className="pb-2 text-right">Status</th>
                   </tr>
-                ))}
-                {filteredResults.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className="py-10 text-center text-slate-500 font-mono text-xs">
-                      {loadingResults ? "Loading job records..." : "No records matching current filter."}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredResults.map((item, idx) => (
+                    <tr key={idx} className="hover:bg-slate-50">
+                      <td className="py-2 font-mono text-slate-700">#{item.track_id}</td>
+                      <td className="py-2 text-slate-800">{item.vehicle_class}</td>
+                      <td className="py-2 font-mono text-slate-900">
+                        {item.plate_number && item.plate_number !== "UNKNOWN" ? (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200">
+                            {item.plate_number}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="py-2 tabular-nums text-slate-600">
+                        {item.plate_confidence ? `${Math.round(item.plate_confidence * 100)}%` : "—"}
+                      </td>
+                      <td className="py-2 text-right">
+                        {item.plate_number && item.plate_number !== "UNKNOWN" ? (
+                          <span className="text-emerald-700 font-medium">Locked</span>
+                        ) : (
+                          <span className="text-slate-400">Unresolved</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredResults.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center text-slate-400">
+                        {loadingResults ? "Loading records..." : "No records yet. Run a video to populate."}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
 
-        {/* Upload Jobs History List */}
-        <div className="glass-panel rounded-xl p-5 border border-slate-200 space-y-3">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-200">
-            <h3 className="text-xs font-mono font-bold text-slate-900 tracking-wider uppercase">
-              Surveillance Batch Catalog
-            </h3>
+        {/* Batch Catalog */}
+        <div className="surface-card rounded-xl p-5 space-y-3">
+          <div className="flex items-center justify-between pb-2.5 border-b border-slate-200">
+            <h3 className="text-sm font-semibold text-slate-900">Batch History</h3>
             <button
-              onClick={fetchJobs}
-              className="text-xs font-mono text-cyan-700 hover:text-cyan-600 flex items-center gap-1"
+              onClick={() => fetchJobs(false)}
+              className="text-xs text-slate-600 hover:text-slate-900 flex items-center gap-1 cursor-pointer"
             >
               <RefreshCw className="w-3 h-3" /> Refresh
             </button>
@@ -442,37 +642,102 @@ export default function VideoAnalysisPage() {
             {allJobs.map((job) => (
               <div
                 key={job.id}
-                onClick={() => selectJob(job)}
-                className={`p-3.5 rounded-lg border cursor-pointer transition-all ${currentJob?.id === job.id
-                  ? "bg-cyan-50 border-cyan-500 shadow-sm"
-                  : "bg-slate-50 border-slate-200 hover:bg-slate-100"
-                  }`}
+                onClick={() => openJobModal(job)}
+                className="p-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer transition-colors"
               >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-[10px] font-mono text-slate-500">ID: {job.id.slice(0, 8)}...</span>
-                  <span
-                    className={`text-[9px] font-mono px-1.5 py-0.2 rounded font-bold uppercase ${job.status === "COMPLETED"
-                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                      : job.status === "PROCESSING"
-                        ? "bg-cyan-50 text-cyan-700 border border-cyan-200 animate-pulse"
-                        : "bg-slate-200 text-slate-700"
-                      }`}
-                  >
-                    {job.status}
-                  </span>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-[11px] font-mono text-slate-400">{job.id.slice(0, 8)}</span>
+                  <span className="text-[11px] font-medium text-slate-600">{job.status}</span>
                 </div>
-                <div className="text-xs font-mono text-slate-900 font-medium truncate mb-2">
+                <div className="text-xs font-medium text-slate-900 truncate mb-1.5">
                   {job.filename}
                 </div>
-                <div className="text-[10px] font-mono text-slate-600 flex items-center justify-between">
+                <div className="text-xs text-slate-500 flex items-center justify-between">
                   <span>{job.vehicles_detected} vehicles</span>
-                  <span className="text-rose-600">{job.violations_flagged} violations</span>
+                  <span className="text-slate-700">Open →</span>
                 </div>
               </div>
             ))}
           </div>
         </div>
       </div>
+
+      {/* Modal */}
+      {modalJob && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl shadow-xl w-full max-w-5xl max-h-[88vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs text-slate-500">Job {modalJob.id.slice(0, 8)} · {modalJob.status}</div>
+                <h3 className="text-sm font-semibold text-slate-900 truncate">{modalJob.filename}</h3>
+              </div>
+              <div className="flex items-center gap-2">
+                {modalJob.status === "COMPLETED" && (
+                  <button
+                    onClick={() => downloadCSV(modalJob.id)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-medium cursor-pointer"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Export CSV</span>
+                  </button>
+                )}
+                <button
+                  onClick={() => setModalJob(null)}
+                  className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                  aria-label="Close modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-6 p-4 rounded-md bg-slate-50 border border-slate-200">
+                <div className="text-xs font-semibold text-slate-900 mb-3">Performance Comparison</div>
+                <MetricsTable metrics={modalJob.metrics} />
+              </div>
+
+              <div className="lg:col-span-6 overflow-x-auto border border-slate-200 rounded-md">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50">
+                    <tr className="border-b border-slate-200 text-slate-500 font-medium">
+                      <th className="py-2 px-3">Track</th>
+                      <th className="py-2 px-3">Vehicle</th>
+                      <th className="py-2 px-3">Plate</th>
+                      <th className="py-2 px-3 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {modalResults.map((item, idx) => (
+                      <tr key={idx} className="hover:bg-slate-50">
+                        <td className="py-2 px-3 font-mono text-slate-700">#{item.track_id}</td>
+                        <td className="py-2 px-3 text-slate-800">{item.vehicle_class}</td>
+                        <td className="py-2 px-3 font-mono text-slate-900">
+                          {item.plate_number && item.plate_number !== "UNKNOWN" ? item.plate_number : "—"}
+                        </td>
+                        <td className="py-2 px-3 text-right">
+                          {item.plate_number && item.plate_number !== "UNKNOWN" ? (
+                            <span className="text-emerald-700 font-medium">Locked</span>
+                          ) : (
+                            <span className="text-slate-400">Unresolved</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                    {modalResults.length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="py-8 text-center text-slate-400">
+                          {loadingModal ? "Loading records..." : "No records saved for this job."}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

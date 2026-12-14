@@ -25,6 +25,9 @@ class ViolationEngine:
         self._signal_cycle_start = time.time()
         self.signal_mode = "AUTO"  # "AUTO" | "RED" | "GREEN"
         self.helmet_edge_density_threshold = 0.12
+        self.enable_overspeed = False
+        self.enable_signal_jump = False
+        self.enable_helmet_check = False
 
         self._load_config()
 
@@ -43,6 +46,9 @@ class ViolationEngine:
                 self.helmet_edge_density_threshold = viol_cfg.get(
                     "helmet_edge_density_threshold", self.helmet_edge_density_threshold
                 )
+                self.enable_overspeed = bool(viol_cfg.get("enable_overspeed", False))
+                self.enable_signal_jump = bool(viol_cfg.get("enable_signal_jump", False))
+                self.enable_helmet_check = bool(viol_cfg.get("enable_helmet_check", False))
 
                 cam_cfg = cfg.get("camera", {})
                 self.fps = cam_cfg.get("fps", self.fps)
@@ -167,13 +173,13 @@ class ViolationEngine:
         speed_kmh = self.calculate_speed(track_id, bbox, frame_idx)
         violations = []
 
-        if self.check_overspeed(speed_kmh):
+        if self.enable_overspeed and self.check_overspeed(speed_kmh):
             violations.append("OVERSPEED")
 
-        if self.check_signal_jump(bbox, light_status, stop_line_y=stop_line_y):
+        if self.enable_signal_jump and self.check_signal_jump(bbox, light_status, stop_line_y=stop_line_y):
             violations.append("SIGNAL_JUMP")
 
-        if not self.check_helmet(class_id, vehicle_crop, vehicle_class=track_info.get("vehicle_class")):
+        if self.enable_helmet_check and not self.check_helmet(class_id, vehicle_crop, vehicle_class=track_info.get("vehicle_class")):
             violations.append("NO_HELMET")
 
         # Deduplicate: only emit each violation type once per track_id

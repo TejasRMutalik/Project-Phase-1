@@ -90,6 +90,16 @@ class PlateRecogniser:
         if not os.path.isabs(weights_path):
             backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
             weights_path = os.path.join(backend_dir, weights_path)
+        if not os.path.exists(weights_path) and os.path.basename(weights_path) == "license-plate-finetune-v1s.pt":
+            try:
+                os.makedirs(os.path.dirname(weights_path), exist_ok=True)
+                url = "https://huggingface.co/Umar250/yolov11-license-plate-detection/resolve/main/license-plate-finetune-v1s.pt"
+                logger.info(f"Downloading license-plate detector weights to {weights_path}...")
+                import urllib.request
+                urllib.request.urlretrieve(url, weights_path)
+            except Exception as e:
+                logger.warning(f"Failed to auto-download plate detector: {e}")
+
         if os.path.exists(weights_path):
             try:
                 self.plate_detector = YOLO(weights_path)

@@ -26,6 +26,9 @@ camera:
   fps: 30
 
 violations:
+  enable_overspeed: false
+  enable_signal_jump: false
+  enable_helmet_check: false
   speed_limit_kmh: 40.0
   pixels_per_meter: 10.0
   stop_line_y: 250

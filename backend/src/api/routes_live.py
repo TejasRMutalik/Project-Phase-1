@@ -4,7 +4,9 @@ import asyncio
 import logging
 
 import cv2
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, HTTPException
+from fastapi.responses import FileResponse
+from sqlalchemy import func, distinct
 from sqlalchemy.orm import Session
 
 from db.session import get_db, SessionLocal
@@ -13,19 +15,32 @@ from src.api import shared
 
 logger = logging.getLogger("ProjectPhase1")
 router = APIRouter()
+_LIVE_INFER_LOCK = asyncio.Lock()
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-CANDIDATE_VIDEOS = [
-    os.path.join(PROJECT_ROOT, "frontend", "public", "assets", "videos", "sample_traffic.mp4"),
-    os.path.join(PROJECT_ROOT, "frontend", "assets", "videos", "traffic_main.mp4"),
-    os.path.join(PROJECT_ROOT, "assets", "sample_traffic.mp4"),
-]
+BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+CAMERA_VIDEOS = {
+    "CAM-01": os.path.join(BACKEND_ROOT, "assets", "sample_traffic.mp4"),
+    "CAM-02": os.path.join(BACKEND_ROOT, "assets", "hd_traffic.mp4"),
+    "CAM-03": os.path.join(BACKEND_ROOT, "assets", "indian_traffic_1080p.mp4"),
+    "CAM-04": os.path.join(BACKEND_ROOT, "assets", "traffic_720p.mp4"),
+    "CAM-05": os.path.join(BACKEND_ROOT, "assets", "empty_road.mp4"),
+}
 
-def get_sample_video():
-    for p in CANDIDATE_VIDEOS:
-        if os.path.exists(p):
-            return p
-    return None
+def get_camera_video(camera_id: str = "CAM-01"):
+    path = CAMERA_VIDEOS.get(camera_id)
+    if path and os.path.exists(path):
+        return path
+    fallback = CAMERA_VIDEOS["CAM-01"]
+    return fallback if os.path.exists(fallback) else None
+
+
+@router.get("/api/cameras/{camera_id}/video")
+async def stream_camera_video(camera_id: str):
+    """Serve the real local traffic clip for each of the 5 cameras."""
+    video_path = CAMERA_VIDEOS.get(camera_id.upper())
+    if not video_path or not os.path.exists(video_path):
+        raise HTTPException(status_code=404, detail=f"Video not found for {camera_id}")
+    return FileResponse(video_path, media_type="video/mp4")
 
 
 @router.get("/api/status")
@@ -100,14 +115,15 @@ async def get_violations(db: Session = Depends(get_db)):
 
 
 @router.websocket("/ws/live")
-async def websocket_live_feed(websocket: WebSocket):
-    """Live WebSocket feed pushing pipeline inferences to dashboard."""
+async def websocket_live_feed(websocket: WebSocket, camera_id: str = "CAM-01"):
+    """Live WebSocket feed pushing per-camera pipeline inferences to dashboard."""
     await shared.manager.connect(websocket)
+    cam_id = camera_id.upper() if camera_id else "CAM-01"
 
     db = SessionLocal()
     try:
         while True:
-            video_path = get_sample_video()
+            video_path = get_camera_video(cam_id)
             if not video_path:
                 await asyncio.sleep(2.0)
                 continue
@@ -117,29 +133,35 @@ async def websocket_live_feed(websocket: WebSocket):
                 await asyncio.sleep(2.0)
                 continue
 
-            fidx = 0
-            last_frame_time = time.time()
-            loop = asyncio.get_running_loop()
-            while cap.isOpened():
-                ret, frame = cap.read()
-                if not ret:
-                    break
-                fidx += 1
-                if shared.pipeline:
-                    result = await loop.run_in_executor(
-                        None, shared.pipeline.process_frame, frame, fidx, "CAM-01", db
-                    )
-                    now = time.time()
-                    result["fps"] = round(1.0 / max(now - last_frame_time, 1e-6), 1)
-                    last_frame_time = now
-                    await websocket.send_json(result)
-                await asyncio.sleep(0.04)
-            cap.release()
-            await asyncio.sleep(0.5)
+            try:
+                async with _LIVE_INFER_LOCK:
+                    if shared.pipeline:
+                        shared.pipeline.reset()
+
+                fidx = 0
+                last_frame_time = time.time()
+                loop = asyncio.get_running_loop()
+                while cap.isOpened():
+                    ret, frame = cap.read()
+                    if not ret:
+                        break
+                    fidx += 1
+                    if shared.pipeline:
+                        async with _LIVE_INFER_LOCK:
+                            result = await loop.run_in_executor(
+                                None, shared.pipeline.process_frame, frame, fidx, cam_id, None, db
+                            )
+                        now = time.time()
+                        result["fps"] = round(1.0 / max(now - last_frame_time, 1e-6), 1)
+                        last_frame_time = now
+                        await websocket.send_json(result)
+                    await asyncio.sleep(0.05)
+            finally:
+                cap.release()
     except WebSocketDisconnect:
         shared.manager.disconnect(websocket)
     except Exception as e:
-        logger.warning(f"WebSocket live feed ended: {e}")
+        logger.error(f"WebSocket live feed error ({cam_id}): {e}")
         shared.manager.disconnect(websocket)
     finally:
         db.close()
