@@ -63,7 +63,8 @@ class PlateRecogniser:
         if self.ocr_engine == "fast_plate_ocr" and LicensePlateRecognizer:
             logger.info(f"Initializing fast-plate-ocr ({self.fast_ocr_model})...")
             try:
-                self.fast_ocr = LicensePlateRecognizer(self.fast_ocr_model)
+                providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if _CUDA_AVAILABLE else ["CPUExecutionProvider"]
+                self.fast_ocr = LicensePlateRecognizer(self.fast_ocr_model, providers=providers)
                 logger.info("fast-plate-ocr initialized successfully.")
                 return
             except Exception as e:
