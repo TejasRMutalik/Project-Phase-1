@@ -9,7 +9,7 @@ model:
 
 tracker:
   max_age: 30
-  n_init: 2
+  n_init: 1
   nn_budget: 100
 
 anpr:
