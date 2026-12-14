@@ -149,13 +149,18 @@ class RATGGovernor:
         # Only force confirmation hold when few tracks exist (sparse entry),
         # so dense 20+ vehicle intersections don't lock into 100% PRIMARY mode.
         tentative_count = sum(1 for t in tracks if not t.get("confirmed", True))
+        confirmed_count = len(tracks) - tentative_count
         has_sparse_tentative = (len(tracks) <= 4 and tentative_count > 0)
+        # If no tracks are confirmed yet (e.g. startup frames), keep detector active
+        # so DeepSORT tentative tracks reach n_init hits instead of being deleted on frame 2.
+        no_confirmed_yet = (len(tracks) > 0 and confirmed_count == 0)
         empty_scene_motion = (len(tracks) == 0) and (d_t > 0.12)
         force_override = (
-            (frame_idx <= 1)
+            (frame_idx <= 2)
             or (elapsed >= self.k_max)
             or (z_t >= self.tau_z)
             or has_sparse_tentative
+            or no_confirmed_yet
             or empty_scene_motion
         )
 

@@ -39,17 +39,24 @@ class VehicleDetector:
                 logger.warning(f"Error loading config file {self.config_path}: {e}")
 
     def _load_model(self):
+        raw_weights = self.weights_path
         # Resolve weights path relative to backend directory if relative
-        if not os.path.isabs(self.weights_path):
+        resolved = raw_weights
+        if not os.path.isabs(resolved):
             backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-            self.weights_path = os.path.join(backend_dir, self.weights_path)
+            resolved = os.path.join(backend_dir, resolved)
 
-        logger.info(f"Loading YOLOv8 weights from {self.weights_path}...")
-        if YOLO and os.path.exists(self.weights_path):
-            self.model = YOLO(self.weights_path)
-            logger.info("YOLOv8 model loaded successfully.")
+        logger.info(f"Loading YOLO weights from {resolved}...")
+        if YOLO and os.path.exists(resolved):
+            self.weights_path = resolved
+            self.model = YOLO(resolved)
+            logger.info("YOLO model loaded successfully.")
+        elif YOLO and not os.path.dirname(raw_weights) and raw_weights.endswith(".pt"):
+            # Standard Ultralytics model name (e.g. yolo11s.pt, yolov8s.pt) - let Ultralytics auto-download it
+            logger.info(f"Downloading/loading standard Ultralytics model '{raw_weights}'...")
+            self.model = YOLO(raw_weights)
         elif YOLO:
-            logger.warning(f"Weights file not found at {self.weights_path}, loading default 'yolov8n.pt'...")
+            logger.warning(f"Weights file not found at {resolved}, loading default 'yolov8n.pt'...")
             self.model = YOLO("yolov8n.pt")
         else:
             logger.warning("ultralytics not installed. Running in mock mode.")
