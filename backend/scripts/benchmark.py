@@ -45,6 +45,8 @@ def run_benchmark(
     plates_read = 0
     plates_locked = 0
     unique_track_ids = set()
+    unique_read_plates = {}
+    unique_plate_strings = set()
     unique_locked_plates = {}
 
     latencies = []
@@ -78,6 +80,8 @@ def run_benchmark(
                 ocr_calls += 1
             if v.get("plate_number", "UNKNOWN") != "UNKNOWN":
                 plates_read += 1
+                unique_read_plates[tid] = v.get("plate_number")
+                unique_plate_strings.add(v.get("plate_number"))
             if v.get("plate_locked", False):
                 plates_locked += 1
                 unique_locked_plates[tid] = v.get("plate_number")
@@ -109,6 +113,8 @@ def run_benchmark(
         "total_vehicles_tracked": track_frames_total,
         "unique_tracks": len(unique_track_ids),
         "plates_read": plates_read,
+        "unique_plates_read": len(unique_read_plates),
+        "unique_plate_strings": len(unique_plate_strings),
         "plates_locked": plates_locked,
         "unique_plates_locked": len(unique_locked_plates),
     }
@@ -191,6 +197,8 @@ def main():
         ("Track-frames evaluated", "total_vehicles_tracked", "{:d}"),
         ("Unique tracks", "unique_tracks", "{:d}"),
         ("Plates read count", "plates_read", "{:d}"),
+        ("Unique tracks with plate", "unique_plates_read", "{:d}"),
+        ("Unique plate strings seen", "unique_plate_strings", "{:d}"),
         ("Plates locked count", "plates_locked", "{:d}"),
         ("Unique plates locked", "unique_plates_locked", "{:d}"),
     ]
