@@ -159,7 +159,7 @@ class PlateRecogniser:
         if not text:
             return "UNKNOWN"
         cleaned = re.sub(r'[^A-Z0-9]', '', text.upper())
-        return cleaned if len(cleaned) >= 4 else "UNKNOWN"
+        return cleaned if len(cleaned) >= 6 else "UNKNOWN"
 
     def read_plate(self, vehicle_crop: np.ndarray) -> tuple:
         """
