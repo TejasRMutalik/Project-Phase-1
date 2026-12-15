@@ -90,10 +90,14 @@ class PlateRecogniser:
         if not os.path.isabs(weights_path):
             backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
             weights_path = os.path.join(backend_dir, weights_path)
-        if not os.path.exists(weights_path) and os.path.basename(weights_path) == "license-plate-finetune-v1s.pt":
+        if not os.path.exists(weights_path) and os.path.basename(weights_path) in (
+            "license-plate-finetune-v1s.pt",
+            "license-plate-finetune-v1n.pt",
+        ):
             try:
                 os.makedirs(os.path.dirname(weights_path), exist_ok=True)
-                url = "https://huggingface.co/Umar250/yolov11-license-plate-detection/resolve/main/license-plate-finetune-v1s.pt"
+                fname = os.path.basename(weights_path)
+                url = f"https://huggingface.co/Umar250/yolov11-license-plate-detection/resolve/main/{fname}"
                 logger.info(f"Downloading license-plate detector weights to {weights_path}...")
                 import urllib.request
                 urllib.request.urlretrieve(url, weights_path)
