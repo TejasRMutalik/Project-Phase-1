@@ -140,8 +140,14 @@ export default function DashboardPage() {
     function connect() {
       if (disposed) return;
       try {
-        const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-        const wsUrl = `${protocol}//${window.location.hostname}:8000/ws/live?camera_id=${camId}`;
+        const envBackend = process.env.NEXT_PUBLIC_BACKEND_URL?.replace(/\/$/, "");
+        let wsUrl: string;
+        if (envBackend) {
+          wsUrl = `${envBackend.replace(/^http/, "ws")}/ws/live?camera_id=${camId}`;
+        } else {
+          const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+          wsUrl = `${protocol}//${window.location.hostname}:8000/ws/live?camera_id=${camId}`;
+        }
         ws = new WebSocket(wsUrl);
 
         ws.onopen = () => {

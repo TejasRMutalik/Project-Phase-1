@@ -181,11 +181,38 @@ def main():
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump({"video": sample_video, "frames_limit": args.frames, "results": results}, f, indent=2)
     print(f"Saved benchmark JSON to {out_path}")
+    def _format_diff(key, base, ratg):
+        if base is None or ratg is None:
+            return "—"
+        delta = ratg - base
+        if key == "throughput_fps":
+            if base <= 0: return "—"
+            pct = round(((ratg - base) / base) * 100)
+            return f"+{pct}% faster" if pct >= 0 else f"{pct}% slower"
+        if key in ("mean_latency_ms", "p95_latency_ms"):
+            if base <= 0: return "—"
+            pct = round(((ratg - base) / base) * 100)
+            return f"{abs(pct)}% faster" if pct <= 0 else f"+{pct}% slower"
+        if key in ("detector_invocations_pct", "ocr_calls_pct"):
+            if base <= 0: return "—"
+            saved = round(((base - ratg) / base) * 100)
+            return f"{saved}% skipped" if saved >= 0 else f"+{abs(saved)}% more"
+        if key == "unique_plate_strings":
+            return f"{abs(delta)} fewer typos" if delta < 0 else ("Same" if delta == 0 else f"+{delta}")
+        if key in ("plates_locked", "unique_plates_locked"):
+            return f"+{delta} locked" if delta > 0 else f"{delta}"
+        rounded = int(delta) if isinstance(delta, int) else round(delta, 2)
+        return f"+{rounded}" if rounded > 0 else f"{rounded}"
+
+    has_both = "Baseline Pipeline" in results and "RATG-OC (Proposed)" in results
     header = f"{'Metric':<34}"
-    for name in results:
-        header += f" {name:>20}"
+    if has_both and len(results) == 2:
+        header += f" {'Without RATG-OC':>18} {'With RATG-OC':>18} {'Difference':>18}"
+    else:
+        for name in results:
+            header += f" {name:>20}"
     print(header)
-    print("-" * 80)
+    print("-" * (92 if (has_both and len(results) == 2) else 80))
 
     rows = [
         ("Throughput (frame/s)", "throughput_fps", "{:.1f}"),
@@ -205,12 +232,29 @@ def main():
 
     for label, key, fmt in rows:
         row_str = f"{label:<34}"
-        for name in results:
-            val = results[name][key]
-            row_str += f" {fmt.format(val):>20}"
+        if has_both and len(results) == 2:
+            b_val = results["Baseline Pipeline"][key]
+            r_val = results["RATG-OC (Proposed)"][key]
+            diff_str = _format_diff(key, b_val, r_val)
+            row_str += f" {fmt.format(b_val):>18} {fmt.format(r_val):>18} {diff_str:>18}"
+        else:
+            for name in results:
+                val = results[name][key]
+                row_str += f" {fmt.format(val):>20}"
         print(row_str)
 
-    print("=" * 80)
+    print("=" * (92 if (has_both and len(results) == 2) else 80))
+    if has_both:
+        b = results["Baseline Pipeline"]
+        r = results["RATG-OC (Proposed)"]
+        fps_pct = round(((r["throughput_fps"] - b["throughput_fps"]) / max(1e-6, b["throughput_fps"])) * 100)
+        det_pct = max(0, round(((b["detector_invocations_pct"] - r["detector_invocations_pct"]) / max(1e-6, b["detector_invocations_pct"])) * 100))
+        ocr_pct = max(0, round(((b["ocr_calls_pct"] - r["ocr_calls_pct"]) / max(1e-6, b["ocr_calls_pct"])) * 100)) if b["ocr_calls_pct"] > 0 else 0
+        print(
+            f"Summary: RATG-OC ran at {r['throughput_fps']:.1f} FPS vs {b['throughput_fps']:.1f} FPS baseline "
+            f"({fps_pct:+d}%), skipped {det_pct}% of YOLO frames and {ocr_pct}% of OCR calls, "
+            f"reducing noisy plate strings from {b['unique_plate_strings']} to {r['unique_plate_strings']}."
+        )
 
     out_path = args.out or os.path.join(os.path.dirname(os.path.dirname(__file__)), "benchmark_results.json")
     with open(out_path, "w", encoding="utf-8") as f:

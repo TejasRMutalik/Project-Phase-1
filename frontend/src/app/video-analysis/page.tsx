@@ -334,10 +334,11 @@ export default function VideoAnalysisPage() {
     formData.append("file", file);
 
     try {
-      let res = await fetch("/api/upload_video", { method: "POST", body: formData });
-      if (!res.ok && (res.status === 413 || res.status >= 500)) {
-        res = await fetch("http://127.0.0.1:8000/api/upload_video", { method: "POST", body: formData });
-      }
+      const envBackend = process.env.NEXT_PUBLIC_BACKEND_URL?.replace(/\/$/, "");
+      const directUrl = `${envBackend || "http://127.0.0.1:8000"}/api/upload_video`;
+      // Bypass Next.js 10MB rewrite limit when uploading directly to Colab/remote backend or large files
+      const uploadTarget = envBackend || file.size > 8 * 1024 * 1024 ? directUrl : "/api/upload_video";
+      const res = await fetch(uploadTarget, { method: "POST", body: formData });
 
       if (res.ok) {
         const data = await res.json();
